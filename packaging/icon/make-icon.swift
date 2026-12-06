@@ -1,5 +1,5 @@
-// Disegna l'icona di WindSurf (1024x1024 PNG): stile "Wine" (bordeaux),
-// con una vela da windsurf su un'onda.
+// Draws the WindSurf icon (1024x1024 PNG): Wine-style burgundy,
+// with a windsurf sail on a wave.
 import AppKit
 
 let S: CGFloat = 1024
@@ -7,7 +7,7 @@ let img = NSImage(size: NSSize(width: S, height: S))
 img.lockFocus()
 let ctx = NSGraphicsContext.current!.cgContext
 
-// sfondo: quadrato arrotondato stile macOS, gradiente bordeaux
+// background: macOS-style rounded square, burgundy gradient
 let inset: CGFloat = 100
 let rect = CGRect(x: inset, y: inset, width: S - 2*inset, height: S - 2*inset)
 let bg = CGPath(roundedRect: rect, cornerWidth: 185, cornerHeight: 185, transform: nil)
@@ -22,7 +22,7 @@ let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
     NSColor(calibratedRed: 0.42, green: 0.03, blue: 0.12, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
 ctx.drawLinearGradient(grad, start: CGPoint(x: S/2, y: S - inset), end: CGPoint(x: S/2, y: inset), options: [])
 
-// onde
+// waves
 func wave(_ y: CGFloat, _ amp: CGFloat, _ color: NSColor) {
     let p = CGMutablePath()
     p.move(to: CGPoint(x: 0, y: 0))
@@ -42,7 +42,7 @@ func wave(_ y: CGFloat, _ amp: CGFloat, _ color: NSColor) {
 wave(330, 48, NSColor.white.withAlphaComponent(0.18))
 wave(270, 40, NSColor.white.withAlphaComponent(0.30))
 
-// tavola
+// board
 let board = CGMutablePath()
 board.move(to: CGPoint(x: 300, y: 318))
 board.addCurve(to: CGPoint(x: 760, y: 330), control1: CGPoint(x: 450, y: 290), control2: CGPoint(x: 680, y: 296))
@@ -50,11 +50,11 @@ board.addCurve(to: CGPoint(x: 300, y: 348), control1: CGPoint(x: 700, y: 356), c
 board.closeSubpath()
 ctx.addPath(board); ctx.setFillColor(NSColor.white.cgColor); ctx.fillPath()
 
-// albero
+// mast
 ctx.setStrokeColor(NSColor.white.cgColor); ctx.setLineWidth(16); ctx.setLineCap(.round)
 ctx.move(to: CGPoint(x: 520, y: 345)); ctx.addLine(to: CGPoint(x: 470, y: 800)); ctx.strokePath()
 
-// vela (bianca, curva, con lo spicchio "vino")
+// sail (white, curved, with a burgundy stripe)
 let sail = CGMutablePath()
 sail.move(to: CGPoint(x: 470, y: 800))
 sail.addCurve(to: CGPoint(x: 735, y: 400), control1: CGPoint(x: 640, y: 760), control2: CGPoint(x: 760, y: 560))

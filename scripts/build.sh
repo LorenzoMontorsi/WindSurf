@@ -1,10 +1,10 @@
 #!/bin/bash
-# Scarica Wine (sorgenti Sikarugir), applica le patch di WindSurf,
-# compila e crea WindSurf.app + il pacchetto .pkg in dist/.
+# Downloads Wine (Sikarugir sources), applies the WindSurf patches,
+# builds it and creates WindSurf.app + the installer .pkg in dist/.
 #
-# Requisiti (MacPorts):
+# Requirements (MacPorts):
 #   sudo port install x86_64-w64-mingw32-gcc pkgconfig bison freetype gnutls libsdl2
-# e MoltenVK (Homebrew: brew install molten-vk).
+# plus MoltenVK (Homebrew: brew install molten-vk).
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WINE_REPO="https://github.com/Sikarugir-App/wine.git"
@@ -14,12 +14,12 @@ JOBS="$(sysctl -n hw.ncpu)"
 export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
 
 if [ ! -d "$SRC/.git" ]; then
-    echo "==> Download sorgenti Wine ($WINE_COMMIT)"
+    echo "==> Downloading Wine sources ($WINE_COMMIT)"
     git init -q "$SRC"
     git -C "$SRC" remote add origin "$WINE_REPO"
     git -C "$SRC" fetch -q --depth 1 origin "$WINE_COMMIT"
     git -C "$SRC" checkout -q FETCH_HEAD
-    echo "==> Patch"
+    echo "==> Applying patches"
     for p in "$REPO"/patches/*.patch; do git -C "$SRC" apply "$p"; echo "   $(basename "$p")"; done
 fi
 
@@ -29,9 +29,9 @@ mkdir -p "$SRC/build"; cd "$SRC/build"
     CPPFLAGS="-I/opt/local/include -I/usr/local/opt/molten-vk/include" \
     LDFLAGS="-L/opt/local/lib -L/usr/local/opt/molten-vk/lib"
 
-echo "==> Compilazione ($JOBS core, la prima volta circa un'ora)"
+echo "==> Building ($JOBS cores, about an hour the first time)"
 make -j"$JOBS"
 make install
 
-echo "==> Pacchetto"
+echo "==> Packaging"
 WINE_SRC="$SRC" DIST="$REPO/dist" "$REPO/packaging/build-package.sh"

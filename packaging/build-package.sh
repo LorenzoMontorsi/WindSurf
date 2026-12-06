@@ -1,9 +1,9 @@
 #!/bin/bash
-# Crea "WindSurf.app" (autonoma) e il pacchetto .pkg in dist/.
-# Uso: packaging/build-package.sh   (dopo "make install" in build/)
+# Builds a self-contained "WindSurf.app" and the installer .pkg in dist/.
+# Usage: packaging/build-package.sh   (after "make install" in build/)
 set -euo pipefail
 PKG_DIR="$(cd "$(dirname "$0")" && pwd)"
-# sorgenti di Wine (con build/ e install/): di default la cartella sopra packaging/
+# Wine source tree (with build/ and install/): defaults to the folder above packaging/
 ROOT="${WINE_SRC:-$(cd "$PKG_DIR/.." && pwd)}"
 DIST="${DIST:-$ROOT/dist}"
 INSTALL="$ROOT/install"
@@ -26,17 +26,17 @@ plutil -replace CFBundleShortVersionString -string "$VERSION" "$PL"
 plutil -replace CFBundleDocumentTypes -json '[{"CFBundleTypeName":"Windows program","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["com.microsoft.windows-executable","com.microsoft.windows-dynamic-link-library","com.microsoft.msi-installer"],"CFBundleTypeExtensions":["exe","msi","bat"]}]' "$PL"
 cp "$PKG_DIR/icon/WindSurf.icns" "$RES/applet.icns"
 
-echo "==> Copia di Wine (senza header e manuali)"
+echo "==> Copying Wine (without headers and man pages)"
 mkdir -p "$RES/wine"
 rsync -a --exclude include --exclude share/man "$INSTALL/" "$RES/wine/"
 
-echo "==> Rimozione simboli di debug"
+echo "==> Stripping debug symbols"
 find "$RES/wine/lib/wine/x86_64-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' -o -name '*.cpl' -o -name '*.ocx' -o -name '*.acm' -o -name '*.ax' -o -name '*.ds' -o -name '*.tlb' -o -name '*.msstyles' \) \
     -exec "$STRIP_PE" --strip-debug {} + 2>/dev/null || true
 find "$RES/wine/lib/wine/x86_64-unix" "$RES/wine/bin" -type f -perm +111 -exec sh -c 'file "$1" | grep -q Mach-O && strip -S "$1"' _ {} \; 2>/dev/null || true
 find "$RES/wine/lib/wine/x86_64-unix" -name '*.so' -exec strip -S {} \; 2>/dev/null || true
 
-echo "==> Librerie esterne (MacPorts / MoltenVK)"
+echo "==> Bundling external libraries (MacPorts / MoltenVK)"
 LIBDIR="$RES/wine/lib/external"
 mkdir -p "$LIBDIR"
 python3 -I - "$LIBDIR" "${EXT_LIBS[@]}" <<'PY'
@@ -63,17 +63,17 @@ for name, src in seen.items():
     subprocess.run(['strip', '-S', dst], stderr=subprocess.DEVNULL)
     subprocess.run(['codesign', '--force', '-s', '-', dst], check=True, stderr=subprocess.DEVNULL)
     left = [d for d in deps(dst) if external(d)]
-    if left: sys.exit(f'{name}: dipendenze esterne rimaste: {left}')
-print(f'   {len(seen)} librerie incluse')
+    if left: sys.exit(f'{name}: external dependencies left: {left}')
+print(f'   {len(seen)} libraries bundled')
 PY
 
-echo "==> Script di avvio"
+echo "==> Launcher script"
 cat > "$RES/windsurf-wine" <<'SH'
 #!/bin/bash
-# WindSurf: lancia la Wine inclusa nell'app.
-# Uso da Terminale: windsurf-wine programma.exe | windsurf-wine winecfg | ...
-# Prefisso predefinito: ~/.windsurf-wine (cambialo con WINEPREFIX=...)
-# Vulkan viene provato da Wine (wine-vkprobe); se si blocca o crasha usa OpenGL.
+# WindSurf: runs the Wine bundled in the app.
+# Terminal usage: windsurf-wine program.exe | windsurf-wine winecfg | ...
+# Default prefix: ~/.windsurf-wine (change it with WINEPREFIX=...)
+# Wine tests Vulkan first (wine-vkprobe); if it hangs or crashes, Wine uses OpenGL.
 SELF="$0"; while [ -L "$SELF" ]; do SELF="$(readlink "$SELF")"; done
 RES="$(cd "$(dirname "$SELF")" && pwd)"
 export DYLD_FALLBACK_LIBRARY_PATH="$RES/wine/lib/external:/usr/lib"
@@ -87,14 +87,14 @@ SH
 chmod +x "$RES/windsurf-wine"
 cp "$PKG_DIR/README.txt" "$RES/"
 
-echo "==> Firma ad-hoc"
+echo "==> Ad-hoc code signing"
 codesign --force --deep -s - "$APP" 2>/dev/null
 
-echo "==> Pacchetto .pkg"
+echo "==> Building .pkg"
 SCRIPTS="$(mktemp -d)"
 cat > "$SCRIPTS/postinstall" <<'SH'
 #!/bin/bash
-# comandi da Terminale: windsurf-wine, windsurf-wineserver
+# Terminal commands: windsurf-wine, windsurf-wineserver
 mkdir -p /usr/local/bin
 ln -sf "/Applications/WindSurf.app/Contents/Resources/windsurf-wine" /usr/local/bin/windsurf-wine
 ln -sf "/Applications/WindSurf.app/Contents/Resources/windsurf-wine" /usr/local/bin/windsurf-wineserver
@@ -110,8 +110,8 @@ pkgbuild --compression latest --min-os-version 13.0 --root "$STAGE" --component-
     "$DIST/WindSurf-$VERSION.pkg" >/dev/null
 rm -rf "$SCRIPTS" "$STAGE" "$(dirname "$COMPONENTS")"
 
-echo "==> Patch sorgenti (backup)"
+echo "==> Source patch (backup)"
 ( cd "$ROOT" && git add -N loader/vkprobe.c && git diff -- dlls loader > "$DIST/windsurf-vulkan-fallback.patch" ) || true
 
 du -sh "$APP" "$DIST"/*.pkg
-echo "Fatto: $DIST"
+echo "Done: $DIST"

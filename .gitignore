@@ -1,3 +1,4 @@
 wine-src/
-dist/
+dist/*
+!dist/*.pkg
 .DS_Store

@@ -30,7 +30,7 @@ disabling Vulkan (falling back to OpenGL)
 
 Scarica dalla [release più recente](https://github.com/LorenzoMontorsi/WindSurf/releases/latest):
 
-- **`WindSurf-<versione>.pkg`**: l'installatore, consigliato;
+- **`WindSurf-<versione>.pkg`**: l'installatore, consigliato (si trova anche nel repository: [`dist/WindSurf-11.23.pkg`](dist/WindSurf-11.23.pkg));
 - **`WindSurf-<versione>-app.zip`**: l'app pronta, da estrarre e copiare dove vuoi (senza i comandi da Terminale).
 
 Il pacchetto non è firmato: al primo avvio usa clic destro → **Apri**, oppure Impostazioni di Sistema → Privacy e sicurezza → **Apri comunque**.
@@ -66,7 +66,7 @@ Poi:
 scripts/build.sh
 ```
 
-Lo script scarica i sorgenti Wine al commit fissato, applica le patch, compila (la prima volta circa un'ora con 4 core) e crea `dist/WindSurf.app` e `dist/WindSurf-<versione>.pkg` (la cartella `dist/` non viene messa in git).
+Lo script scarica i sorgenti Wine al commit fissato, applica le patch, compila (la prima volta circa un'ora con 4 core) e crea `dist/WindSurf.app` e `dist/WindSurf-<versione>.pkg`.
 
 ## Struttura
 
@@ -75,6 +75,7 @@ Lo script scarica i sorgenti Wine al commit fissato, applica le patch, compila (
 | `patches/` | Patch ai sorgenti di Wine |
 | `scripts/build.sh` | Download, patch, compilazione e pacchetto |
 | `packaging/` | Script di impacchettamento, launcher AppleScript, icona |
+| `dist/` | Pacchetto `.pkg` già pronto |
 
 ## Licenza
 

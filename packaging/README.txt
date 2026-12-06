@@ -1,23 +1,23 @@
-WindSurf — Wine 11.23 (sorgenti Sikarugir) per Mac Intel
-============================================================
+WindSurf — Wine 11.23 (Sikarugir sources) for Intel Macs
+=========================================================
 
-Cosa c'e' di speciale
-- Patch "Vulkan -> OpenGL": prima di usare MoltenVK, Wine lo prova in un
-  processo separato (wine-vkprobe). Se va in crash o si blocca (es. Intel HD 4000
-  con OpenCore Legacy Patcher), Wine disattiva Vulkan e usa OpenGL invece di
-  bloccarsi. WINE_VULKAN_PROBE=0 salta la prova.
-- App autonoma: include freetype, gnutls, SDL2, MoltenVK e dipendenze.
-  Non servono MacPorts ne' Homebrew.
+What's special
+- "Vulkan -> OpenGL" patch: before using MoltenVK, Wine tests it in a
+  separate process (wine-vkprobe). If MoltenVK crashes or hangs (for example
+  on an Intel HD 4000 with OpenCore Legacy Patcher), Wine turns Vulkan off
+  and uses OpenGL instead of freezing. Set WINE_VULKAN_PROBE=0 to skip the test.
+- Self-contained app: it bundles freetype, gnutls, SDL2, MoltenVK and their
+  dependencies. You don't need MacPorts or Homebrew.
 
-Uso
-- Doppio clic su un .exe/.msi (Apri con > WindSurf), oppure trascinalo
-  sull'icona dell'app.
-- Da Terminale (dopo l'installazione col .pkg):
-    windsurf-wine programma.exe
+Usage
+- Double-click an .exe or .msi (Open With > WindSurf), or drop it onto the
+  app icon.
+- From the Terminal (after installing with the .pkg):
+    windsurf-wine program.exe
     windsurf-wine winecfg
-    windsurf-wineserver -k        (chiude tutti i processi Wine)
-- Prefisso (il "disco C:"): ~/.windsurf-wine  — cambialo con WINEPREFIX=...
+    windsurf-wineserver -k      (stops all Wine processes)
+- Prefix (the Windows "C: drive"): ~/.windsurf-wine — set WINEPREFIX=... to change it.
 
-Disinstallazione
-    sudo rm -rf "/Applications/WindSurf.app" /usr/local/bin/windsurf-wine /usr/local/bin/windsurf-wineserver
-    rm -rf ~/.windsurf-wine        (solo se vuoi cancellare anche i programmi installati)
+Uninstall
+    sudo rm -rf /Applications/WindSurf.app /usr/local/bin/windsurf-wine /usr/local/bin/windsurf-wineserver
+    rm -rf ~/.windsurf-wine        (only if you also want to delete the installed programs)

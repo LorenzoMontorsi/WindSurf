@@ -2,81 +2,81 @@
 
 # WindSurf
 
-Una build di **Wine 11.23** per Mac Intel (sorgenti [Sikarugir](https://github.com/Sikarugir-App/wine)), impacchettata come app autonoma, con una patch che evita il blocco di Wine quando Vulkan (MoltenVK) non funziona.
+WindSurf is a build of **Wine 11.23** for Intel Macs, made from the [Sikarugir](https://github.com/Sikarugir-App/wine) sources. It comes as a self-contained app and includes a patch that keeps Wine from freezing when Vulkan (MoltenVK) is broken.
 
-## Il problema che risolve
+## The problem it solves
 
-Su alcuni Mac, ad esempio quelli con **Intel HD Graphics 4000 e OpenCore Legacy Patcher**, MoltenVK va in crash (`abort`) mentre Wine elenca le GPU all'avvio. Wine intercetta il crash ma lascia bloccato il lock dei dispositivi video, e da quel momento tutto il prefisso resta fermo: `wineboot` non finisce, i programmi non partono, e il disco C: rimane incompleto.
+On some Macs, such as those with **Intel HD Graphics 4000 running OpenCore Legacy Patcher**, MoltenVK crashes (`abort`) while Wine lists the GPUs at startup. Wine catches the crash but never releases its display-device lock. From then on the whole prefix is stuck: `wineboot` never finishes, programs don't start, and the C: drive is left incomplete.
 
-Il problema riguarda tutte le distribuzioni che includono MoltenVK: Wine Stable, Sikarugir/Kegworks e altre.
+Every Wine distribution that ships MoltenVK is affected, including Wine Stable and Sikarugir/Kegworks.
 
-## La patch
+## The patch
 
 `patches/0001-win32u-fall-back-to-OpenGL-when-host-Vulkan-crashes.patch`
 
-- Aggiunge **`wine-vkprobe`**, un piccolo programma che fa le stesse chiamate Vulkan che Wine fa all'avvio: crea l'istanza, elenca le GPU, legge proprietà e memoria.
-- Prima di caricare la libreria Vulkan, `win32u` lo esegue in un **processo separato** con un limite di 10 secondi. Se va in crash, si blocca o restituisce un errore, Vulkan viene disattivato e Wine usa **OpenGL** invece di bloccarsi.
-- `WINE_VULKAN_PROBE=0` salta il controllo.
-- È attiva solo su macOS.
+- It adds **`wine-vkprobe`**, a small helper that makes the same Vulkan calls Wine makes at startup: it creates an instance, lists the GPUs, and reads their properties and memory.
+- Before loading the Vulkan library, `win32u` runs the helper in a **separate process**, with a 10-second time limit. If the helper crashes, hangs or returns an error, Wine turns Vulkan off and uses **OpenGL** instead of freezing.
+- Set `WINE_VULKAN_PROBE=0` to skip the check.
+- The check only runs on macOS.
 
-Nel log si vede così:
+When the fallback happens, the log shows:
 
 ```
 err:vulkan:host_vulkan_works libMoltenVK.dylib crashes during initialization (signal 6),
 disabling Vulkan (falling back to OpenGL)
 ```
 
-## Installazione
+## Installation
 
-Scarica dalla [release più recente](https://github.com/LorenzoMontorsi/WindSurf/releases/latest):
+Download from the [latest release](https://github.com/LorenzoMontorsi/WindSurf/releases/latest):
 
-- **`WindSurf-<versione>.pkg`**: l'installatore, consigliato (si trova anche nel repository: [`dist/WindSurf-11.23.pkg`](dist/WindSurf-11.23.pkg));
-- **`WindSurf-<versione>-app.zip`**: l'app pronta, da estrarre e copiare dove vuoi (senza i comandi da Terminale).
+- **`WindSurf-<version>.pkg`**: the installer (recommended). It is also in this repository as [`dist/WindSurf-11.23.pkg`](dist/WindSurf-11.23.pkg).
+- **`WindSurf-<version>-app.zip`**: the ready-made app. Unzip it and copy it anywhere. This option doesn't install the Terminal commands.
 
-Il pacchetto non è firmato: al primo avvio usa clic destro → **Apri**, oppure Impostazioni di Sistema → Privacy e sicurezza → **Apri comunque**.
+The package isn't signed by Apple. The first time, right-click it and choose **Open**, or go to System Settings → Privacy & Security → **Open Anyway**.
 
-Il pacchetto installa:
-- `/Applications/WindSurf.app`, autonoma: include freetype, gnutls, SDL2, MoltenVK e le loro dipendenze, quindi non servono MacPorts né Homebrew;
-- i comandi da Terminale `windsurf-wine` e `windsurf-wineserver`.
+The package installs:
+- `/Applications/WindSurf.app`. The app is self-contained: it bundles freetype, gnutls, SDL2, MoltenVK and their dependencies, so you don't need MacPorts or Homebrew.
+- The Terminal commands `windsurf-wine` and `windsurf-wineserver`.
 
-## Uso
+## Usage
 
-- Doppio clic sull'app: puoi aprire un `.exe` o lanciare `winecfg`.
-- Trascina un `.exe` o un `.msi` sull'icona, oppure usa *Apri con → WindSurf*.
-- Da Terminale:
+- Double-click the app to open an `.exe` or run `winecfg`.
+- Drop an `.exe` or `.msi` onto the app icon, or use *Open With → WindSurf*.
+- From the Terminal:
   ```
-  windsurf-wine programma.exe
+  windsurf-wine program.exe
   windsurf-wine winecfg
-  windsurf-wineserver -k     # chiude tutti i processi Wine
+  windsurf-wineserver -k     # stops all Wine processes
   ```
-- Il prefisso (il "disco C:") è `~/.windsurf-wine`. Puoi cambiarlo con `WINEPREFIX=...`.
+- The prefix (the Windows "C: drive") lives in `~/.windsurf-wine`. Set `WINEPREFIX=...` to use a different one.
 
-## Compilare da sorgente
+## Building from source
 
-Requisiti:
+Requirements:
 
 ```
 sudo port install x86_64-w64-mingw32-gcc pkgconfig bison freetype gnutls libsdl2
 brew install molten-vk
 ```
 
-Poi:
+Then run:
 
 ```
 scripts/build.sh
 ```
 
-Lo script scarica i sorgenti Wine al commit fissato, applica le patch, compila (la prima volta circa un'ora con 4 core) e crea `dist/WindSurf.app` e `dist/WindSurf-<versione>.pkg`.
+The script downloads the Wine sources at a pinned commit, applies the patches and compiles them. The first build takes about an hour on 4 cores. It then creates `dist/WindSurf.app` and `dist/WindSurf-<version>.pkg`.
 
-## Struttura
+## Repository layout
 
-| Percorso | Contenuto |
+| Path | Contents |
 |---|---|
-| `patches/` | Patch ai sorgenti di Wine |
-| `scripts/build.sh` | Download, patch, compilazione e pacchetto |
-| `packaging/` | Script di impacchettamento, launcher AppleScript, icona |
-| `dist/` | Pacchetto `.pkg` già pronto |
+| `patches/` | Patches to the Wine sources |
+| `scripts/build.sh` | Download, patch, build and package |
+| `packaging/` | Packaging script, AppleScript launcher, icon |
+| `dist/` | Prebuilt `.pkg` |
 
-## Licenza
+## License
 
-Wine e le modifiche di questo repository sono distribuiti sotto **GNU LGPL 2.1 o successiva** (vedi `LICENSE`). Le librerie incluse nell'app mantengono le rispettive licenze: FreeType (FTL/GPLv2), GnuTLS (LGPL), SDL2 (zlib), MoltenVK (Apache 2.0).
+Wine and the changes in this repository are released under the **GNU LGPL 2.1 or later** (see `LICENSE`). The libraries bundled in the app keep their own licenses: FreeType (FTL/GPLv2), GnuTLS (LGPL), SDL2 (zlib), MoltenVK (Apache 2.0).

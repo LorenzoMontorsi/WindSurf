@@ -33,7 +33,7 @@ Scarica dalla [release più recente](https://github.com/LorenzoMontorsi/WindSurf
 - **`WindSurf-<versione>.pkg`**: l'installatore, consigliato;
 - **`WindSurf-<versione>-app.zip`**: l'app pronta, da estrarre e copiare dove vuoi (senza i comandi da Terminale).
 
- Il pacchetto non è firmato: al primo avvio usa clic destro → **Apri**, oppure Impostazioni di Sistema → Privacy e sicurezza → **Apri comunque**.
+Il pacchetto non è firmato: al primo avvio usa clic destro → **Apri**, oppure Impostazioni di Sistema → Privacy e sicurezza → **Apri comunque**.
 
 Il pacchetto installa:
 - `/Applications/WindSurf.app`, autonoma: include freetype, gnutls, SDL2, MoltenVK e le loro dipendenze, quindi non servono MacPorts né Homebrew;

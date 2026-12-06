@@ -1,4 +1,3 @@
 wine-src/
-dist/WindSurf.app/
-dist/*.patch
+dist/
 .DS_Store

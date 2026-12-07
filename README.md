@@ -1,8 +1,19 @@
-<p align="center"><img src="packaging/icon/icon-1024.png" width="160" alt="WindSurf"></p>
+<p align="center"><img src="packaging/icon/icon-1024.png" width="140" alt="WindSurf 64-bit"> &nbsp; <img src="packaging/icon/icon-1024-blue.png" width="140" alt="WindSurf 32+64-bit"></p>
 
 # WindSurf
 
 WindSurf is a build of **Wine 11.23** for Intel Macs, made from the [Sikarugir](https://github.com/Sikarugir-App/wine) sources. It comes as a self-contained app and includes a patch that keeps Wine from freezing when Vulkan (MoltenVK) is broken.
+
+## Two variants
+
+| Variant | Icon | Runs | Size (pkg) |
+|---|---|---|---|
+| **32+64bit** | blue | 32-bit **and** 64-bit Windows programs (WoW64) | ~93 MB |
+| **64bit** | red | 64-bit Windows programs only | ~56 MB |
+
+Most older games and many installers are 32-bit, so pick **32+64bit** unless you are short on space. The 64-bit-only variant fails on 32-bit programs with `failed to load ...\syswow64\ntdll.dll`.
+
+Both install as `/Applications/WindSurf.app` and share the same prefix, so installing one replaces the other.
 
 ## The problem it solves
 
@@ -30,8 +41,8 @@ disabling Vulkan (falling back to OpenGL)
 
 Download from the [latest release](https://github.com/LorenzoMontorsi/WindSurf/releases/latest):
 
-- **`WindSurf-<version>.pkg`**: the installer (recommended). It is also in this repository as [`dist/WindSurf-11.23.pkg`](dist/WindSurf-11.23.pkg).
-- **`WindSurf-<version>-app.zip`**: the ready-made app. Unzip it and copy it anywhere. This option doesn't install the Terminal commands.
+- **`WindSurf-<version>-<variant>.pkg`**: the installer (recommended). Both are also in this repository: [`dist/WindSurf-11.23-32+64bit.pkg`](dist/WindSurf-11.23-32%2B64bit.pkg) and [`dist/WindSurf-11.23-64bit.pkg`](dist/WindSurf-11.23-64bit.pkg).
+- **`WindSurf-<version>-<variant>-app.zip`**: the ready-made app. Unzip it and copy it anywhere. This option doesn't install the Terminal commands.
 
 The package isn't signed by Apple. The first time, right-click it and choose **Open**, or go to System Settings → Privacy & Security → **Open Anyway**.
 
@@ -56,17 +67,18 @@ The package installs:
 Requirements:
 
 ```
-sudo port install x86_64-w64-mingw32-gcc pkgconfig bison freetype gnutls libsdl2
+sudo port install x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc pkgconfig bison freetype gnutls libsdl2
 brew install molten-vk
 ```
 
-Then run:
+(`i686-w64-mingw32-gcc` is only needed for the 32+64bit variant.) Then run:
 
 ```
-scripts/build.sh
+scripts/build.sh 32+64    # 32 and 64-bit programs (blue icon)
+scripts/build.sh 64       # 64-bit programs only (red icon)
 ```
 
-The script downloads the Wine sources at a pinned commit, applies the patches and compiles them. The first build takes about an hour on 4 cores. It then creates `dist/WindSurf.app` and `dist/WindSurf-<version>.pkg`.
+The script downloads the Wine sources at a pinned commit, applies the patches and compiles them. On a 4-core Intel Mac the 64bit build takes about an hour and the 32+64bit build about four. It then creates `dist/WindSurf.app`, `dist/WindSurf-<version>-<variant>.pkg` and the app zip.
 
 ## Repository layout
 
@@ -75,7 +87,7 @@ The script downloads the Wine sources at a pinned commit, applies the patches an
 | `patches/` | Patches to the Wine sources |
 | `scripts/build.sh` | Download, patch, build and package |
 | `packaging/` | Packaging script, AppleScript launcher, icon |
-| `dist/` | Prebuilt `.pkg` |
+| `dist/` | Prebuilt `.pkg` files (both variants) |
 
 ## License
 

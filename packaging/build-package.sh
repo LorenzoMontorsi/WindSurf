@@ -1,21 +1,26 @@
 #!/bin/bash
 # Builds a self-contained "WindSurf.app" and the installer .pkg in dist/.
-# Usage: packaging/build-package.sh   (after "make install" in build/)
+# Usage: packaging/build-package.sh   (after "make install")
+# Environment:
+#   INSTALL  Wine install prefix (default: <wine source>/install)
+#   VARIANT  name suffix: "64bit" (64-bit programs only) or "32+64bit" (WoW64: 32 and 64-bit programs)
 set -euo pipefail
 PKG_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Wine source tree (with build/ and install/): defaults to the folder above packaging/
 ROOT="${WINE_SRC:-$(cd "$PKG_DIR/.." && pwd)}"
 DIST="${DIST:-$ROOT/dist}"
-INSTALL="$ROOT/install"
+INSTALL="${INSTALL:-$ROOT/install}"
+VARIANT="${VARIANT:-64bit}"
 VERSION="$(sed 's/Wine version //' "$ROOT/VERSION")"
 APP="$DIST/WindSurf.app"
 RES="$APP/Contents/Resources"
 EXT_LIBS=(/opt/local/lib/libfreetype.6.dylib /opt/local/lib/libgnutls.30.dylib
           /opt/local/lib/libSDL2-2.0.0.dylib /usr/local/opt/molten-vk/lib/libMoltenVK.dylib)
 STRIP_PE=/opt/local/bin/x86_64-w64-mingw32-strip
+STRIP_PE32=/opt/local/bin/i686-w64-mingw32-strip
 
-echo "==> Wine $VERSION"
-rm -rf "$DIST"; mkdir -p "$DIST"
+echo "==> Wine $VERSION ($VARIANT)"
+rm -rf "$APP" "$DIST/WindSurf-$VERSION-$VARIANT.pkg"; mkdir -p "$DIST"
 
 echo "==> App (AppleScript)"
 osacompile -o "$APP" "$PKG_DIR/launcher.applescript"
@@ -24,15 +29,21 @@ plutil -replace CFBundleIdentifier -string local.windsurf.app "$PL"
 plutil -replace CFBundleName -string "WindSurf" "$PL"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$PL"
 plutil -replace CFBundleDocumentTypes -json '[{"CFBundleTypeName":"Windows program","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["com.microsoft.windows-executable","com.microsoft.windows-dynamic-link-library","com.microsoft.msi-installer"],"CFBundleTypeExtensions":["exe","msi","bat"]}]' "$PL"
-cp "$PKG_DIR/icon/WindSurf.icns" "$RES/applet.icns"
+# red icon: 64-bit only build; blue icon: 32+64-bit build
+ICON="$PKG_DIR/icon/WindSurf.icns"
+[ "$VARIANT" = "32+64bit" ] && ICON="$PKG_DIR/icon/WindSurf-blue.icns"
+cp "$ICON" "$RES/applet.icns"
 
-echo "==> Copying Wine (without headers and man pages)"
+echo "==> Copying Wine (without headers, import libraries and man pages: only needed to build Winelib programs)"
 mkdir -p "$RES/wine"
-rsync -a --exclude include --exclude share/man "$INSTALL/" "$RES/wine/"
+rsync -a --exclude include --exclude share/man --exclude 'lib/wine/*/*.a' "$INSTALL/" "$RES/wine/"
 
 echo "==> Stripping debug symbols"
-find "$RES/wine/lib/wine/x86_64-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' -o -name '*.cpl' -o -name '*.ocx' -o -name '*.acm' -o -name '*.ax' -o -name '*.ds' -o -name '*.tlb' -o -name '*.msstyles' \) \
-    -exec "$STRIP_PE" --strip-debug {} + 2>/dev/null || true
+PE_FILES=(-type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' -o -name '*.cpl' -o -name '*.ocx' -o -name '*.acm' -o -name '*.ax' -o -name '*.ds' -o -name '*.tlb' -o -name '*.msstyles' \))
+find "$RES/wine/lib/wine/x86_64-windows" "${PE_FILES[@]}" -exec "$STRIP_PE" --strip-debug {} + 2>/dev/null || true
+if [ -d "$RES/wine/lib/wine/i386-windows" ]; then
+    find "$RES/wine/lib/wine/i386-windows" "${PE_FILES[@]}" -exec "$STRIP_PE32" --strip-debug {} + 2>/dev/null || true
+fi
 find "$RES/wine/lib/wine/x86_64-unix" "$RES/wine/bin" -type f -perm +111 -exec sh -c 'file "$1" | grep -q Mach-O && strip -S "$1"' _ {} \; 2>/dev/null || true
 find "$RES/wine/lib/wine/x86_64-unix" -name '*.so' -exec strip -S {} \; 2>/dev/null || true
 
@@ -107,11 +118,15 @@ plutil -replace 0.BundleIsRelocatable -bool NO "$COMPONENTS"
 STAGE="$(mktemp -d)"; ditto "$APP" "$STAGE/WindSurf.app"
 pkgbuild --compression latest --min-os-version 13.0 --root "$STAGE" --component-plist "$COMPONENTS" --install-location /Applications \
     --scripts "$SCRIPTS" --identifier local.windsurf.pkg --version "$VERSION" \
-    "$DIST/WindSurf-$VERSION.pkg" >/dev/null
+    "$DIST/WindSurf-$VERSION-$VARIANT.pkg" >/dev/null
 rm -rf "$SCRIPTS" "$STAGE" "$(dirname "$COMPONENTS")"
 
 echo "==> Source patch (backup)"
 ( cd "$ROOT" && git add -N loader/vkprobe.c && git diff -- dlls loader > "$DIST/windsurf-vulkan-fallback.patch" ) || true
 
-du -sh "$APP" "$DIST"/*.pkg
+echo "==> App zip"
+rm -f "$DIST/WindSurf-$VERSION-$VARIANT-app.zip"
+( cd "$DIST" && ditto -c -k --sequesterRsrc --keepParent WindSurf.app "WindSurf-$VERSION-$VARIANT-app.zip" )
+
+du -sh "$APP" "$DIST/WindSurf-$VERSION-$VARIANT.pkg" "$DIST/WindSurf-$VERSION-$VARIANT-app.zip"
 echo "Done: $DIST"

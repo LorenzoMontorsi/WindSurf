@@ -2,6 +2,17 @@
 // with a windsurf sail on a wave.
 import AppKit
 
+// Usage: swift make-icon.swift out.png [red|blue]
+//   red  = 64-bit only build, blue = 32+64-bit (WoW64) build
+let blue = CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "blue"
+let palette = blue
+    ? (top: NSColor(calibratedRed: 0.20, green: 0.55, blue: 0.98, alpha: 1),
+       bottom: NSColor(calibratedRed: 0.04, green: 0.18, blue: 0.52, alpha: 1),
+       band: NSColor(calibratedRed: 0.06, green: 0.30, blue: 0.72, alpha: 1))
+    : (top: NSColor(calibratedRed: 0.85, green: 0.16, blue: 0.24, alpha: 1),
+       bottom: NSColor(calibratedRed: 0.42, green: 0.03, blue: 0.12, alpha: 1),
+       band: NSColor(calibratedRed: 0.62, green: 0.06, blue: 0.16, alpha: 1))
+
 let S: CGFloat = 1024
 let img = NSImage(size: NSSize(width: S, height: S))
 img.lockFocus()
@@ -18,8 +29,7 @@ ctx.restoreGState()
 ctx.saveGState()
 ctx.addPath(bg); ctx.clip()
 let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-    NSColor(calibratedRed: 0.85, green: 0.16, blue: 0.24, alpha: 1).cgColor,
-    NSColor(calibratedRed: 0.42, green: 0.03, blue: 0.12, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
+    palette.top.cgColor, palette.bottom.cgColor] as CFArray, locations: [0, 1])!
 ctx.drawLinearGradient(grad, start: CGPoint(x: S/2, y: S - inset), end: CGPoint(x: S/2, y: inset), options: [])
 
 // waves
@@ -68,7 +78,7 @@ band.addLine(to: CGPoint(x: 744, y: 470))
 band.addCurve(to: CGPoint(x: 501, y: 520), control1: CGPoint(x: 690, y: 505), control2: CGPoint(x: 590, y: 525))
 band.closeSubpath()
 ctx.addPath(sail); ctx.clip()
-ctx.addPath(band); ctx.setFillColor(NSColor(calibratedRed: 0.62, green: 0.06, blue: 0.16, alpha: 1).cgColor); ctx.fillPath()
+ctx.addPath(band); ctx.setFillColor(palette.band.cgColor); ctx.fillPath()
 ctx.restoreGState()
 img.unlockFocus()
 

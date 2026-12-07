@@ -2,8 +2,12 @@
 # Downloads Wine (Sikarugir sources), applies the WindSurf patches,
 # builds it and creates WindSurf.app + the installer .pkg in dist/.
 #
+# Usage: scripts/build.sh [64|32+64]
+#   64     64-bit Windows programs only (default)
+#   32+64  32 and 64-bit programs (WoW64); needs i686-w64-mingw32-gcc too
+#
 # Requirements (MacPorts):
-#   sudo port install x86_64-w64-mingw32-gcc pkgconfig bison freetype gnutls libsdl2
+#   sudo port install x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc pkgconfig bison freetype gnutls libsdl2
 # plus MoltenVK (Homebrew: brew install molten-vk).
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,6 +15,11 @@ WINE_REPO="https://github.com/Sikarugir-App/wine.git"
 WINE_COMMIT="6a4bd25bb98dd0a840bef4a5ee8e8f4e07f3a987"   # Wine 11.23
 SRC="$REPO/wine-src"
 JOBS="$(sysctl -n hw.ncpu)"
+case "${1:-64}" in
+    64)    ARCHS=x86_64;        VARIANT=64bit;    SUFFIX="" ;;
+    32+64) ARCHS=i386,x86_64;   VARIANT=32+64bit; SUFFIX="-wow64" ;;
+    *) echo "usage: $0 [64|32+64]"; exit 1 ;;
+esac
 export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
 
 if [ ! -d "$SRC/.git" ]; then
@@ -24,8 +33,8 @@ if [ ! -d "$SRC/.git" ]; then
 fi
 
 echo "==> Configure"
-mkdir -p "$SRC/build"; cd "$SRC/build"
-[ -f Makefile ] || ../configure --prefix="$SRC/install" --enable-archs=x86_64 \
+mkdir -p "$SRC/build$SUFFIX"; cd "$SRC/build$SUFFIX"
+[ -f Makefile ] || ../configure --prefix="$SRC/install$SUFFIX" --enable-archs="$ARCHS" \
     CPPFLAGS="-I/opt/local/include -I/usr/local/opt/molten-vk/include" \
     LDFLAGS="-L/opt/local/lib -L/usr/local/opt/molten-vk/lib"
 
@@ -34,4 +43,5 @@ make -j"$JOBS"
 make install
 
 echo "==> Packaging"
-WINE_SRC="$SRC" DIST="$REPO/dist" "$REPO/packaging/build-package.sh"
+WINE_SRC="$SRC" INSTALL="$SRC/install$SUFFIX" VARIANT="$VARIANT" DIST="$REPO/dist" \
+    "$REPO/packaging/build-package.sh"

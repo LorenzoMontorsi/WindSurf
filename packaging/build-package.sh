@@ -16,6 +16,12 @@ APP="$DIST/WindSurf.app"
 RES="$APP/Contents/Resources"
 EXT_LIBS=(/opt/local/lib/libfreetype.6.dylib /opt/local/lib/libgnutls.30.dylib
           /opt/local/lib/libSDL2-2.0.0.dylib /usr/local/opt/molten-vk/lib/libMoltenVK.dylib)
+# GStreamer plugins bundled when Wine was built with winegstreamer (game videos: MPEG, WMV/ASF, AVI, MP4, Ogg...)
+GST_PREFIX=/opt/local
+GST_PLUGINS=(coreelements playback typefindfunctions app pbtypes videoconvertscale videorate deinterlace
+             audioconvert audioresample audiorate volume rawparse audioparsers videoparsersbad
+             mpegpsdemux mpegtsdemux asf avi isomp4 matroska ogg wavparse id3demux apetag
+             vorbis theora opus flac mpg123 libav)
 STRIP_PE=/opt/local/bin/x86_64-w64-mingw32-strip
 STRIP_PE32=/opt/local/bin/i686-w64-mingw32-strip
 
@@ -47,36 +53,24 @@ fi
 find "$RES/wine/lib/wine/x86_64-unix" "$RES/wine/bin" -type f -perm +111 -exec sh -c 'file "$1" | grep -q Mach-O && strip -S "$1"' _ {} \; 2>/dev/null || true
 find "$RES/wine/lib/wine/x86_64-unix" -name '*.so' -exec strip -S {} \; 2>/dev/null || true
 
-echo "==> Bundling external libraries (MacPorts / MoltenVK)"
+echo "==> Bundling external libraries (MacPorts / MoltenVK / GStreamer)"
 LIBDIR="$RES/wine/lib/external"
-mkdir -p "$LIBDIR"
-python3 -I - "$LIBDIR" "${EXT_LIBS[@]}" <<'PY'
-import os, shutil, subprocess, sys
-dest, roots = sys.argv[1], sys.argv[2:]
-def deps(p):
-    out = subprocess.run(['otool', '-L', p], capture_output=True, text=True, check=True).stdout.splitlines()[1:]
-    return [l.strip().split(' (')[0] for l in out]
-def external(d): return d.startswith('/opt/local/') or d.startswith('/usr/local/')
-seen, todo = {}, list(roots)
-while todo:
-    ref = todo.pop()
-    name = os.path.basename(ref)
-    if name in seen: continue
-    seen[name] = os.path.realpath(ref)
-    todo += [d for d in deps(seen[name]) if external(d)]
-for name, src in seen.items():
-    dst = os.path.join(dest, name)
-    shutil.copyfile(src, dst); os.chmod(dst, 0o755)
-    cmd = ['install_name_tool', '-id', '@loader_path/' + name]
-    for d in deps(src):
-        if external(d): cmd += ['-change', d, '@loader_path/' + os.path.basename(d)]
-    subprocess.run(cmd + [dst], check=True, stderr=subprocess.DEVNULL)
-    subprocess.run(['strip', '-S', dst], stderr=subprocess.DEVNULL)
-    subprocess.run(['codesign', '--force', '-s', '-', dst], check=True, stderr=subprocess.DEVNULL)
-    left = [d for d in deps(dst) if external(d)]
-    if left: sys.exit(f'{name}: external dependencies left: {left}')
-print(f'   {len(seen)} libraries bundled')
-PY
+FIX=()
+# winegstreamer (video/audio decoding for DirectShow, Media Foundation, WMV): only in builds with GStreamer
+GST_SO="$RES/wine/lib/wine/x86_64-unix/winegstreamer.so"
+PLUGINS=()
+if [ -f "$GST_SO" ]; then
+    FIX+=("$GST_SO")
+    mkdir -p "$RES/wine/libexec"
+    cp "$GST_PREFIX/libexec/gstreamer-1.0/gst-plugin-scanner" "$RES/wine/libexec/"
+    FIX+=("$RES/wine/libexec/gst-plugin-scanner")
+    for p in "${GST_PLUGINS[@]}"; do
+        f="$GST_PREFIX/lib/gstreamer-1.0/libgst$p.dylib"
+        [ -f "$f" ] && PLUGINS+=("$f") || echo "   warning: GStreamer plugin '$p' not installed"
+    done
+fi
+python3 -I "$PKG_DIR/bundle-libs.py" "$LIBDIR" --libs "${EXT_LIBS[@]}" \
+    ${PLUGINS[@]+--plugins "$RES/wine/lib/gstreamer-1.0" "${PLUGINS[@]}"} ${FIX[@]+--fix "${FIX[@]}"}
 
 echo "==> Launcher script"
 cat > "$RES/windsurf-wine" <<'SH'
@@ -90,7 +84,13 @@ RES="$(cd "$(dirname "$SELF")" && pwd)"
 export DYLD_FALLBACK_LIBRARY_PATH="$RES/wine/lib/external:/usr/lib"
 export WINEPREFIX="${WINEPREFIX:-$HOME/.windsurf-wine}"
 export WINEDEBUG="${WINEDEBUG:--all}"
-case "$(basename "$SELF")" in
+# GStreamer bundled in the app (videos in games): never load plugins from MacPorts/Homebrew
+if [ -d "$RES/wine/lib/gstreamer-1.0" ]; then
+    export GST_PLUGIN_SYSTEM_PATH_1_0="$RES/wine/lib/gstreamer-1.0" GST_PLUGIN_PATH_1_0=""
+    export GST_PLUGIN_SCANNER_1_0="$RES/wine/libexec/gst-plugin-scanner"
+    export GST_REGISTRY_1_0="$HOME/Library/Caches/WindSurf/gstreamer-registry.bin"
+fi
+case "$(basename "$0")" in
     windsurf-wineserver) exec "$RES/wine/bin/wineserver" "$@" ;;
     *) exec "$RES/wine/bin/wine" "$@" ;;
 esac

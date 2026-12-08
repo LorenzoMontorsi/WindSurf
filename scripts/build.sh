@@ -34,7 +34,10 @@ fi
 
 echo "==> Configure"
 mkdir -p "$SRC/build$SUFFIX"; cd "$SRC/build$SUFFIX"
+# GStreamer (MacPorts) enables winegstreamer: videos in games (DirectShow, Media Foundation, WMV).
+# Its dependencies would also switch on X11, Wayland, PulseAudio, dbus and Kerberos: keep them off.
 [ -f Makefile ] || ../configure --prefix="$SRC/install$SUFFIX" --enable-archs="$ARCHS" \
+    --without-x --without-wayland --without-dbus --without-pulse --without-krb5 --without-gssapi \
     CPPFLAGS="-I/opt/local/include -I/usr/local/opt/molten-vk/include" \
     LDFLAGS="-L/opt/local/lib -L/usr/local/opt/molten-vk/lib"
 

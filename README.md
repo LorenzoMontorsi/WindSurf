@@ -8,12 +8,14 @@ WindSurf is a build of **Wine 11.23** for Intel Macs, made from the [Sikarugir](
 
 | Variant | Icon | Runs | Size (pkg) |
 |---|---|---|---|
-| **32+64bit** | blue | 32-bit **and** 64-bit Windows programs (WoW64) | ~93 MB |
+| **32+64bit** | blue | 32-bit **and** 64-bit Windows programs (WoW64) | ~129 MB |
 | **64bit** | red | 64-bit Windows programs only | ~56 MB |
 
 Most older games and many installers are 32-bit, so pick **32+64bit** unless you are short on space. The 64-bit-only variant fails on 32-bit programs with `failed to load ...\syswow64\ntdll.dll`.
 
 Both install as `/Applications/WindSurf.app` and share the same prefix, so installing one replaces the other.
+
+The **32+64bit** variant also includes **GStreamer**, which Wine uses to play the videos in games (intro movies, cutscenes) through DirectShow, Media Foundation and Windows Media: MPEG-1/2, WMV/ASF, AVI, MP4, Matroska, Ogg, with the FFmpeg decoders. Without it, games such as GTA San Andreas crash at the intro movies (`unimplemented function winegstreamer.dll...`).
 
 ## The problem it solves
 
@@ -47,7 +49,7 @@ Download from the [latest release](https://github.com/LorenzoMontorsi/WindSurf/r
 The package isn't signed by Apple. The first time, right-click it and choose **Open**, or go to System Settings → Privacy & Security → **Open Anyway**.
 
 The package installs:
-- `/Applications/WindSurf.app`. The app is self-contained: it bundles freetype, gnutls, SDL2, MoltenVK and their dependencies, so you don't need MacPorts or Homebrew.
+- `/Applications/WindSurf.app`. The app is self-contained: it bundles freetype, gnutls, SDL2, MoltenVK, GStreamer (32+64bit) and their dependencies, so you don't need MacPorts or Homebrew.
 - The Terminal commands `windsurf-wine` and `windsurf-wineserver`.
 
 ## Usage
@@ -68,10 +70,12 @@ Requirements:
 
 ```
 sudo port install x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc pkgconfig bison freetype gnutls libsdl2
+sudo port install gstreamer1 gstreamer1-gst-plugins-base gstreamer1-gst-plugins-good \
+    gstreamer1-gst-plugins-bad gstreamer1-gst-plugins-ugly gstreamer1-gst-libav
 brew install molten-vk
 ```
 
-(`i686-w64-mingw32-gcc` is only needed for the 32+64bit variant.) Then run:
+(`i686-w64-mingw32-gcc` and GStreamer are only needed for the 32+64bit variant.) Then run:
 
 ```
 scripts/build.sh 32+64    # 32 and 64-bit programs (blue icon)
@@ -86,8 +90,8 @@ The script downloads the Wine sources at a pinned commit, applies the patches an
 |---|---|
 | `patches/` | Patches to the Wine sources |
 | `scripts/build.sh` | Download, patch, build and package |
-| `packaging/` | Packaging script, AppleScript launcher, icon |
-| `dist/` | Prebuilt `.pkg` files (both variants) |
+| `packaging/` | Packaging script, library bundler, AppleScript launcher, icons |
+| `dist/` | Prebuilt `.pkg` files (both variants), stored with [Git LFS](https://git-lfs.com): run `git lfs install` before cloning to get the real files |
 
 ## License
 

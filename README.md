@@ -39,6 +39,37 @@ err:vulkan:host_vulkan_works libMoltenVK.dylib crashes during initialization (si
 disabling Vulkan (falling back to OpenGL)
 ```
 
+## Direct3D 10/11 on the OpenGL fallback
+
+`patches/0002-wined3d-allow-D3D10-feature-levels-on-macOS-OpenGL.patch`
+
+macOS stops at OpenGL 4.1. Stock wined3d needs two newer extensions before it reports any Direct3D 10 feature level:
+
+- `GL_EXT_shader_integer_mix` (GL 4.5), for shader model 4;
+- `GL_ARB_polygon_offset_clamp` (GL 4.6), for feature level 10_0 and above.
+
+Without them, every Mac reports feature level **9_3**. Direct3D 11 games then fall back to Direct3D 9 or crash. One example is RIDE (2015): `RideX64.exe` falls back to D3D9, but its post-processing (YEBIS) is D3D11-only, so it crashes on a NULL device context.
+
+The patch:
+- Writes the float→int/uint conversions (`ftoi`/`ftou`, the only users of integer `mix()`) with GLSL 1.50 arithmetic when the extension is missing. The result is the same: clamped to the range, NaN becomes 0.
+- Removes the `polygon_offset_clamp` requirement. Without the extension, wined3d already ignores only the depth bias clamp.
+
+The result is feature level **10_1** on an Intel HD 4000 under OCLP. Feature level 11 still needs compute shaders and UAVs, which GL 4.1 doesn't have.
+
+## Videos that hang instead of failing
+
+`patches/0003-winegstreamer-fail-instead-of-hanging-when-an-element-is-missing.patch`
+
+For every decoded video stream winegstreamer builds a GStreamer chain: `videoconvert`, `deinterlace`, `videoflip`, `videoconvert`. If one of these elements is missing, the stream is never linked, and `wg_parser_connect()` waits forever for its first buffer. The game then freezes on a black screen; RIDE did this on its first video. The patch reports an error instead, so the program can skip the video.
+
+The packaging also bundles the `videofilter` plugin (gst-plugins-good), which contains `videoflip`. Earlier builds left it out.
+
+## Depth-only draws on macOS
+
+`patches/0004-wined3d-attach-an-empty-fragment-shader-to-D3D10-draws-without-pixel-shader.patch`
+
+In Direct3D 10/11 a draw may have no pixel shader, for example for shadow maps or a depth pre-pass. wined3d then links a GL program that has only a vertex shader. The GL spec allows this, but the macOS driver rejects every such draw with `GL_INVALID_OPERATION` ("Program does not contain fragment shader"). In RIDE that was tens of thousands of draws a minute and a black screen. The patch attaches an empty fragment shader to these programs; it writes nothing, just like the missing pixel shader.
+
 ## Installation
 
 Download from the [latest release](https://github.com/LorenzoMontorsi/WindSurf/releases/latest):

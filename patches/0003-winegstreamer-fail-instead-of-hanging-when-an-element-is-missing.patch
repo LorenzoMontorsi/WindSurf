@@ -1,0 +1,40 @@
+diff --git a/dlls/winegstreamer/wg_parser.c b/dlls/winegstreamer/wg_parser.c
+index b3d5bbc..f0e3f4f 100644
+--- a/dlls/winegstreamer/wg_parser.c
++++ b/dlls/winegstreamer/wg_parser.c
+@@ -1034,7 +1034,17 @@ static void stream_decodebin_pad_added_cb(GstElement *element, GstPad *pad, gpoi
+         return;
+ 
+     if (!stream_create_post_processing_elements(pad, stream))
++    {
++        /* Without this the stream never gets a buffer and wg_parser_connect()
++         * waits forever (e.g. when a GStreamer plugin such as videoflip is
++         * missing). Report an error so that the caller fails instead. */
++        GST_ERROR("Failed to create post-processing elements for stream %p.", stream);
++        pthread_mutex_lock(&parser->mutex);
++        parser->error = true;
++        pthread_mutex_unlock(&parser->mutex);
++        pthread_cond_signal(&parser->init_cond);
+         return;
++    }
+     gst_pad_set_active(stream->my_sink, 1);
+ }
+ 
+@@ -1093,7 +1103,17 @@ static void pad_added_cb(GstElement *element, GstPad *pad, gpointer user)
+     }
+ 
+     if (!stream_create_post_processing_elements(pad, stream))
++    {
++        /* Without this the stream never gets a buffer and wg_parser_connect()
++         * waits forever (e.g. when a GStreamer plugin such as videoflip is
++         * missing). Report an error so that the caller fails instead. */
++        GST_ERROR("Failed to create post-processing elements for stream %p.", stream);
++        pthread_mutex_lock(&parser->mutex);
++        parser->error = true;
++        pthread_mutex_unlock(&parser->mutex);
++        pthread_cond_signal(&parser->init_cond);
+         return;
++    }
+     gst_pad_set_active(stream->my_sink, 1);
+ }
+ 

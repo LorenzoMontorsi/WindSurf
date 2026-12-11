@@ -1,0 +1,72 @@
+diff --git a/dlls/wined3d/glsl_shader.c b/dlls/wined3d/glsl_shader.c
+index 040fb21..0bd0c99 100644
+--- a/dlls/wined3d/glsl_shader.c
++++ b/dlls/wined3d/glsl_shader.c
+@@ -140,6 +140,10 @@ struct shader_glsl_priv
+     struct wine_rb_tree ffp_vertex_shaders;
+     struct wine_rb_tree ffp_fragment_shaders;
+     BOOL legacy_lighting;
++
++    /* Empty fragment shader for Direct3D 10+ draws without a pixel shader. */
++    GLuint null_ps_id;
++    struct list null_ps_programs;
+ };
+ 
+ struct glsl_vs_program
+@@ -10533,6 +10537,26 @@ static void set_glsl_shader_program(const struct wined3d_context_gl *context_gl,
+         ps_id = ffp_shader->id;
+         ps_list = &ffp_shader->linked_programs;
+     }
++    else if (vshader && vshader->reg_maps.shader_version.major >= 4)
++    {
++        /* Direct3D 10+ allows drawing without a pixel shader (depth-only
++         * passes). A GL program without a fragment shader is valid too, but
++         * the macOS driver refuses to draw with it (GL_INVALID_OPERATION,
++         * "Program does not contain fragment shader"), so attach an empty
++         * one. It writes nothing, like the missing pixel shader. */
++        if (!priv->null_ps_id)
++        {
++            struct wined3d_string_buffer *buffer = string_buffer_get(&priv->string_buffers);
++
++            shader_glsl_add_version_declaration(buffer, gl_info);
++            shader_addline(buffer, "void main()\n{\n}\n");
++            priv->null_ps_id = GL_EXTCALL(glCreateShader(GL_FRAGMENT_SHADER));
++            shader_glsl_compile(gl_info, priv->null_ps_id, buffer->buffer);
++            string_buffer_release(&priv->string_buffers, buffer);
++        }
++        ps_id = priv->null_ps_id;
++        ps_list = &priv->null_ps_programs;
++    }
+ 
+     key.vs_id = vs_id;
+     key.hs_id = hs_id;
+@@ -10805,7 +10829,7 @@ static void set_glsl_shader_program(const struct wined3d_context_gl *context_gl,
+             shader_glsl_load_program_resources(context_gl, priv, program_id, pshader);
+             shader_glsl_load_images(gl_info, priv, program_id, &pshader->reg_maps);
+         }
+-        else
++        else if (ps_id != priv->null_ps_id)
+         {
+             entry->constant_update_mask |= WINED3D_SHADER_CONST_FFP_PS;
+ 
+@@ -11246,6 +11270,7 @@ static HRESULT shader_glsl_alloc(struct wined3d_device *device, const struct win
+ 
+     if (!(priv = calloc(1, sizeof(*priv))))
+         return E_OUTOFMEMORY;
++    list_init(&priv->null_ps_programs);
+ 
+     if (wined3d_settings.shader_backend == WINED3D_SHADER_BACKEND_GLSL_VKD3D)
+     {
+@@ -11324,6 +11349,12 @@ static void shader_glsl_free(struct wined3d_device *device, struct wined3d_conte
+     struct shader_glsl_priv *priv = device->shader_priv;
+ 
+     wine_rb_destroy(&priv->program_lookup, NULL, NULL);
++    if (priv->null_ps_id && context)
++    {
++        const struct wined3d_gl_info *gl_info = wined3d_context_gl(context)->gl_info;
++
++        GL_EXTCALL(glDeleteShader(priv->null_ps_id));
++    }
+     constant_free(&priv->pconst_heap);
+     constant_free(&priv->vconst_heap);
+     free(priv->stack);

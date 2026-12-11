@@ -18,7 +18,7 @@ EXT_LIBS=(/opt/local/lib/libfreetype.6.dylib /opt/local/lib/libgnutls.30.dylib
           /opt/local/lib/libSDL2-2.0.0.dylib /usr/local/opt/molten-vk/lib/libMoltenVK.dylib)
 # GStreamer plugins bundled when Wine was built with winegstreamer (game videos: MPEG, WMV/ASF, AVI, MP4, Ogg...)
 GST_PREFIX=/opt/local
-GST_PLUGINS=(coreelements playback typefindfunctions app pbtypes videoconvertscale videorate deinterlace
+GST_PLUGINS=(coreelements playback typefindfunctions app pbtypes videoconvertscale videorate deinterlace videofilter
              audioconvert audioresample audiorate volume rawparse audioparsers videoparsersbad
              mpegpsdemux mpegtsdemux asf avi isomp4 matroska ogg wavparse id3demux apetag
              vorbis theora opus flac mpg123 libav)

@@ -2,13 +2,18 @@
 // with a windsurf sail on a wave.
 import AppKit
 
-// Usage: swift make-icon.swift out.png [red|blue]
-//   red  = 64-bit only build, blue = 32+64-bit (WoW64) build
-let blue = CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "blue"
-let palette = blue
+// Usage: swift make-icon.swift out.png [red|blue|green]
+//   red   = 64-bit only build, blue = 32+64-bit (WoW64) build,
+//   green = 32+64-bit build with FSR upscaling on by default
+let colour = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "red"
+let palette = colour == "blue"
     ? (top: NSColor(calibratedRed: 0.20, green: 0.55, blue: 0.98, alpha: 1),
        bottom: NSColor(calibratedRed: 0.04, green: 0.18, blue: 0.52, alpha: 1),
        band: NSColor(calibratedRed: 0.06, green: 0.30, blue: 0.72, alpha: 1))
+    : colour == "green"
+    ? (top: NSColor(calibratedRed: 0.22, green: 0.82, blue: 0.38, alpha: 1),
+       bottom: NSColor(calibratedRed: 0.03, green: 0.38, blue: 0.14, alpha: 1),
+       band: NSColor(calibratedRed: 0.06, green: 0.56, blue: 0.22, alpha: 1))
     : (top: NSColor(calibratedRed: 0.85, green: 0.16, blue: 0.24, alpha: 1),
        bottom: NSColor(calibratedRed: 0.42, green: 0.03, blue: 0.12, alpha: 1),
        band: NSColor(calibratedRed: 0.62, green: 0.06, blue: 0.16, alpha: 1))

@@ -3,7 +3,9 @@
 # Usage: packaging/build-package.sh   (after "make install")
 # Environment:
 #   INSTALL  Wine install prefix (default: <wine source>/install)
-#   VARIANT  name suffix: "64bit" (64-bit programs only) or "32+64bit" (WoW64: 32 and 64-bit programs)
+#   VARIANT  name suffix: "64bit" (64-bit programs only), "32+64bit" (WoW64: 32 and 64-bit programs)
+#            or "32+64bit-FSR" (WoW64 with FSR upscaling on by default: "WindSurf FSR.app", green icon,
+#            installed next to WindSurf.app)
 set -euo pipefail
 PKG_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Wine source tree (with build/ and install/): defaults to the folder above packaging/
@@ -12,7 +14,9 @@ DIST="${DIST:-$ROOT/dist}"
 INSTALL="${INSTALL:-$ROOT/install}"
 VARIANT="${VARIANT:-64bit}"
 VERSION="$(sed 's/Wine version //' "$ROOT/VERSION")"
-APP="$DIST/WindSurf.app"
+FSR=0; NAME=WindSurf; ID=windsurf; SUFFIX=""
+case "$VARIANT" in *-FSR) FSR=1; NAME="WindSurf FSR"; ID=windsurf-fsr; SUFFIX=-fsr ;; esac
+APP="$DIST/$NAME.app"
 RES="$APP/Contents/Resources"
 EXT_LIBS=(/opt/local/lib/libfreetype.6.dylib /opt/local/lib/libgnutls.30.dylib
           /opt/local/lib/libSDL2-2.0.0.dylib /usr/local/opt/molten-vk/lib/libMoltenVK.dylib)
@@ -31,13 +35,14 @@ rm -rf "$APP" "$DIST/WindSurf-$VERSION-$VARIANT.pkg"; mkdir -p "$DIST"
 echo "==> App (AppleScript)"
 osacompile -o "$APP" "$PKG_DIR/launcher.applescript"
 PL="$APP/Contents/Info.plist"
-plutil -replace CFBundleIdentifier -string local.windsurf.app "$PL"
-plutil -replace CFBundleName -string "WindSurf" "$PL"
+plutil -replace CFBundleIdentifier -string "local.$ID.app" "$PL"
+plutil -replace CFBundleName -string "$NAME" "$PL"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$PL"
 plutil -replace CFBundleDocumentTypes -json '[{"CFBundleTypeName":"Windows program","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["com.microsoft.windows-executable","com.microsoft.windows-dynamic-link-library","com.microsoft.msi-installer"],"CFBundleTypeExtensions":["exe","msi","bat"]}]' "$PL"
-# red icon: 64-bit only build; blue icon: 32+64-bit build
+# red icon: 64-bit only build; blue icon: 32+64-bit build; green icon: 32+64-bit build with FSR
 ICON="$PKG_DIR/icon/WindSurf.icns"
 [ "$VARIANT" = "32+64bit" ] && ICON="$PKG_DIR/icon/WindSurf-blue.icns"
+[ "$FSR" = 1 ] && ICON="$PKG_DIR/icon/WindSurf-green.icns"
 cp "$ICON" "$RES/applet.icns"
 
 echo "==> Copying Wine (without headers, import libraries and man pages: only needed to build Winelib programs)"
@@ -90,11 +95,20 @@ if [ -d "$RES/wine/lib/gstreamer-1.0" ]; then
     export GST_PLUGIN_SCANNER_1_0="$RES/wine/libexec/gst-plugin-scanner"
     export GST_REGISTRY_1_0="$HOME/Library/Caches/WindSurf/gstreamer-registry.bin"
 fi
+@FSR@
 case "$(basename "$0")" in
-    windsurf-wineserver) exec "$RES/wine/bin/wineserver" "$@" ;;
+    windsurf-wineserver*) exec "$RES/wine/bin/wineserver" "$@" ;;
     *) exec "$RES/wine/bin/wine" "$@" ;;
 esac
 SH
+FSR_ENV=""
+if [ "$FSR" = 1 ]; then
+    FSR_ENV='# FSR 1.0 upscaling: games in full screen at a resolution lower than the screen are upscaled
+# with AMD FidelityFX Super Resolution instead of being stretched. Pick a lower resolution in the game.
+# WINE_FULLSCREEN_FSR=0 turns it off; WINE_FULLSCREEN_FSR_STRENGTH: 0 (sharpest) to 5 (softest), default 2.
+export WINE_FULLSCREEN_FSR="${WINE_FULLSCREEN_FSR:-1}"'
+fi
+FSR_ENV="$FSR_ENV" perl -0pi -e 's/\@FSR\@/$ENV{FSR_ENV}/' "$RES/windsurf-wine"
 chmod +x "$RES/windsurf-wine"
 cp "$PKG_DIR/README.txt" "$RES/"
 
@@ -103,21 +117,21 @@ codesign --force --deep -s - "$APP" 2>/dev/null
 
 echo "==> Building .pkg"
 SCRIPTS="$(mktemp -d)"
-cat > "$SCRIPTS/postinstall" <<'SH'
+cat > "$SCRIPTS/postinstall" <<SH
 #!/bin/bash
-# Terminal commands: windsurf-wine, windsurf-wineserver
+# Terminal commands: windsurf-wine$SUFFIX, windsurf-wineserver$SUFFIX
 mkdir -p /usr/local/bin
-ln -sf "/Applications/WindSurf.app/Contents/Resources/windsurf-wine" /usr/local/bin/windsurf-wine
-ln -sf "/Applications/WindSurf.app/Contents/Resources/windsurf-wine" /usr/local/bin/windsurf-wineserver
+ln -sf "/Applications/$NAME.app/Contents/Resources/windsurf-wine" /usr/local/bin/windsurf-wine$SUFFIX
+ln -sf "/Applications/$NAME.app/Contents/Resources/windsurf-wine" /usr/local/bin/windsurf-wineserver$SUFFIX
 exit 0
 SH
 chmod +x "$SCRIPTS/postinstall"
 COMPONENTS="$(mktemp -d)/components.plist"
-pkgbuild --analyze --root "$DIST" "$COMPONENTS" >/dev/null
+STAGE="$(mktemp -d)"; ditto "$APP" "$STAGE/$NAME.app"
+pkgbuild --analyze --root "$STAGE" "$COMPONENTS" >/dev/null
 plutil -replace 0.BundleIsRelocatable -bool NO "$COMPONENTS"
-STAGE="$(mktemp -d)"; ditto "$APP" "$STAGE/WindSurf.app"
 pkgbuild --compression latest --min-os-version 13.0 --root "$STAGE" --component-plist "$COMPONENTS" --install-location /Applications \
-    --scripts "$SCRIPTS" --identifier local.windsurf.pkg --version "$VERSION" \
+    --scripts "$SCRIPTS" --identifier "local.$ID.pkg" --version "$VERSION" \
     "$DIST/WindSurf-$VERSION-$VARIANT.pkg" >/dev/null
 rm -rf "$SCRIPTS" "$STAGE" "$(dirname "$COMPONENTS")"
 
@@ -126,7 +140,7 @@ echo "==> Source patch (backup)"
 
 echo "==> App zip"
 rm -f "$DIST/WindSurf-$VERSION-$VARIANT-app.zip"
-( cd "$DIST" && ditto -c -k --sequesterRsrc --keepParent WindSurf.app "WindSurf-$VERSION-$VARIANT-app.zip" )
+( cd "$DIST" && ditto -c -k --sequesterRsrc --keepParent "$NAME.app" "WindSurf-$VERSION-$VARIANT-app.zip" )
 
 du -sh "$APP" "$DIST/WindSurf-$VERSION-$VARIANT.pkg" "$DIST/WindSurf-$VERSION-$VARIANT-app.zip"
 echo "Done: $DIST"

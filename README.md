@@ -1,19 +1,20 @@
-<p align="center"><img src="packaging/icon/icon-1024.png" width="140" alt="WindSurf 64-bit"> &nbsp; <img src="packaging/icon/icon-1024-blue.png" width="140" alt="WindSurf 32+64-bit"></p>
+<p align="center"><img src="packaging/icon/icon-1024.png" width="140" alt="WindSurf 64-bit"> &nbsp; <img src="packaging/icon/icon-1024-blue.png" width="140" alt="WindSurf 32+64-bit"> &nbsp; <img src="packaging/icon/icon-1024-green.png" width="140" alt="WindSurf FSR"></p>
 
 # WindSurf
 
 WindSurf is a build of **Wine 11.23** for Intel Macs, made from the [Sikarugir](https://github.com/Sikarugir-App/wine) sources. It comes as a self-contained app and includes a patch that keeps Wine from freezing when Vulkan (MoltenVK) is broken.
 
-## Two variants
+## Three variants
 
 | Variant | Icon | Runs | Size (pkg) |
 |---|---|---|---|
 | **32+64bit** | blue | 32-bit **and** 64-bit Windows programs (WoW64) | ~129 MB |
+| **32+64bit-FSR** | green | Same as blue, with **FSR upscaling** on (see below). Installs as `WindSurf FSR.app` | ~129 MB |
 | **64bit** | red | 64-bit Windows programs only | ~56 MB |
 
 Most older games and many installers are 32-bit, so pick **32+64bit** unless you are short on space. The 64-bit-only variant fails on 32-bit programs with `failed to load ...\syswow64\ntdll.dll`.
 
-Both install as `/Applications/WindSurf.app` and share the same prefix, so installing one replaces the other.
+Blue and red both install as `/Applications/WindSurf.app`, so installing one replaces the other. Green installs as `/Applications/WindSurf FSR.app` next to them. All three share the same prefix.
 
 The **32+64bit** variant also includes **GStreamer**, which Wine uses to play the videos in games (intro movies, cutscenes) through DirectShow, Media Foundation and Windows Media: MPEG-1/2, WMV/ASF, AVI, MP4, Matroska, Ogg, with the FFmpeg decoders. Without it, games such as GTA San Andreas crash at the intro movies (`unimplemented function winegstreamer.dll...`).
 
@@ -70,18 +71,30 @@ The packaging also bundles the `videofilter` plugin (gst-plugins-good), which co
 
 In Direct3D 10/11 a draw may have no pixel shader, for example for shadow maps or a depth pre-pass. wined3d then links a GL program that has only a vertex shader. The GL spec allows this, but the macOS driver rejects every such draw with `GL_INVALID_OPERATION` ("Program does not contain fragment shader"). In RIDE that was tens of thousands of draws a minute and a black screen. The patch attaches an empty fragment shader to these programs; it writes nothing, just like the missing pixel shader.
 
+## FSR upscaling (green variant)
+
+`patches/0005-win32u-add-FSR-1.0-upscaling-for-emulated-fullscreen-modes.patch`
+
+On a weak GPU, running a game below the screen resolution is the easiest way to gain frame rate, but the stretched image is blurry. With `WINE_FULLSCREEN_FSR=1`, Wine emulates full-screen display modes. The game renders at the resolution you pick, and Wine upscales each frame to the screen with **AMD FidelityFX Super Resolution 1.0** (EASU edge-adaptive upscaling + RCAS sharpening) instead of a bilinear stretch. This is the same idea as the "fullscreen FSR" of Proton on the Steam Deck. It works with any Direct3D 9/10/11 or OpenGL game, and it only needs OpenGL 3.3 pixel shaders, so it runs on an HD 4000.
+
+- The green app has it on. In the game, pick a full-screen resolution lower than the screen, for example 1024×640 on a 1280×800 screen.
+- `WINE_FULLSCREEN_FSR_STRENGTH=0`…`5` sets the sharpening: 0 is the sharpest, the default is 2.
+- `WINE_FULLSCREEN_FSR=0` turns it off. In the blue and red apps it is off, and `WINE_FULLSCREEN_FSR=1 windsurf-wine game.exe` turns it on.
+
+This is not OptiScaler: OptiScaler replaces DLSS/FSR 2/XeSS in games that already support them, and those need compute shaders that OpenGL 4.1 on macOS doesn't have. FSR 1.0 works on the finished frame, so any game benefits.
+
 ## Installation
 
 Download from the [latest release](https://github.com/LorenzoMontorsi/WindSurf/releases/latest):
 
-- **`WindSurf-<version>-<variant>.pkg`**: the installer (recommended). Both are also in this repository: [`dist/WindSurf-11.23-32+64bit.pkg`](dist/WindSurf-11.23-32%2B64bit.pkg) and [`dist/WindSurf-11.23-64bit.pkg`](dist/WindSurf-11.23-64bit.pkg).
+- **`WindSurf-<version>-<variant>.pkg`**: the installer (recommended). Both are also in this repository: [`dist/WindSurf-11.23-32+64bit.pkg`](dist/WindSurf-11.23-32%2B64bit.pkg) and [`dist/WindSurf-11.23-64bit.pkg`](dist/WindSurf-11.23-64bit.pkg), and the green one [`dist/WindSurf-11.23-32+64bit-FSR.pkg`](dist/WindSurf-11.23-32%2B64bit-FSR.pkg).
 - **`WindSurf-<version>-<variant>-app.zip`**: the ready-made app. Unzip it and copy it anywhere. This option doesn't install the Terminal commands.
 
 The package isn't signed by Apple. The first time, right-click it and choose **Open**, or go to System Settings → Privacy & Security → **Open Anyway**.
 
 The package installs:
 - `/Applications/WindSurf.app`. The app is self-contained: it bundles freetype, gnutls, SDL2, MoltenVK, GStreamer (32+64bit) and their dependencies, so you don't need MacPorts or Homebrew.
-- The Terminal commands `windsurf-wine` and `windsurf-wineserver`.
+- The Terminal commands `windsurf-wine` and `windsurf-wineserver` (green: `windsurf-wine-fsr` and `windsurf-wineserver-fsr`).
 
 ## Usage
 
@@ -111,6 +124,7 @@ brew install molten-vk
 ```
 scripts/build.sh 32+64    # 32 and 64-bit programs (blue icon)
 scripts/build.sh 64       # 64-bit programs only (red icon)
+scripts/build.sh 32+64-fsr  # green FSR app (reuses the 32+64 build)
 ```
 
 The script downloads the Wine sources at a pinned commit, applies the patches and compiles them. On a 4-core Intel Mac the 64bit build takes about an hour and the 32+64bit build about four. It then creates `dist/WindSurf.app`, `dist/WindSurf-<version>-<variant>.pkg` and the app zip.

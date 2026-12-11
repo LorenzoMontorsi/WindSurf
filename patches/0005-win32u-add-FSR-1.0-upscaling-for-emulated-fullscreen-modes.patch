@@ -1,0 +1,398 @@
+win32u: add AMD FSR 1.0 upscaling for emulated full-screen modes.
+
+With WINE_FULLSCREEN_FSR=1, display mode changes are emulated (EmulateModeset):
+the game renders at the resolution it picked and the frame is upscaled to the
+screen with FSR 1.0 EASU + RCAS (pixel shaders only, OpenGL 3.3), instead of
+a bilinear blit. WINE_FULLSCREEN_FSR_STRENGTH: 0 (sharpest) to 5, default 2.
+FSR 1.0 shader logic: AMD FidelityFX ffx_fsr1.h, MIT license.
+
+diff --git a/dlls/win32u/opengl.c b/dlls/win32u/opengl.c
+index 1068286..5f2dffd 100644
+--- a/dlls/win32u/opengl.c
++++ b/dlls/win32u/opengl.c
+@@ -662,6 +662,212 @@ failed:
+     return 0;
+ }
+ 
++
++/* AMD FidelityFX Super Resolution 1.0 (EASU upscaling + RCAS sharpening),
++ * ported to GLSL 3.30 from the MIT-licensed reference (ffx_fsr1.h).
++ * Used when presenting a framebuffer surface whose virtual size differs
++ * from the monitor size (emulated display modes), if WINE_FULLSCREEN_FSR=1.
++ * WINE_FULLSCREEN_FSR_STRENGTH sets the sharpening: 0 (sharpest) to 5. */
++
++static int fsr_mode = -1;
++static float fsr_sharpness;
++
++static BOOL fsr_enabled(void)
++{
++    if (fsr_mode < 0)
++    {
++        const char *env = getenv( "WINE_FULLSCREEN_FSR" );
++        int strength = 2;
++
++        if ((env = getenv( "WINE_FULLSCREEN_FSR_STRENGTH" ))) strength = atoi( env );
++        strength = max( 0, min( 5, strength ) );
++        fsr_sharpness = 1.0f / (float)(1 << strength);
++        env = getenv( "WINE_FULLSCREEN_FSR" );
++        fsr_mode = env && atoi( env ) > 0;
++        if (fsr_mode) TRACE( "FSR enabled, strength %d\n", strength );
++    }
++    return fsr_mode;
++}
++
++static const char *fsr_vertex_shader =
++    "#version 330\n"
++    "in vec2 pos;\n"
++    "in vec2 tex;\n"
++    "out vec2 uv;\n"
++    "void main(void)\n"
++    "{\n"
++    "    gl_Position = vec4(pos, 0.0, 1.0);\n"
++    "    uv = tex;\n"
++    "}\n";
++
++static const char *fsr_easu_shader =
++    "#version 330\n"
++    "uniform sampler2D src;\n"
++    "uniform vec2 scale;\n"
++    "layout(location = 0) out vec4 frag;\n"
++    "ivec2 src_max;\n"
++    "vec3 tap(ivec2 base, int x, int y)\n"
++    "{\n"
++    "    return texelFetch(src, clamp(base + ivec2(x, y), ivec2(0), src_max), 0).rgb;\n"
++    "}\n"
++    "float luma(vec3 c)\n"
++    "{\n"
++    "    return c.b * 0.5 + (c.r * 0.5 + c.g);\n"
++    "}\n"
++    "void easu_set(inout vec2 dir, inout float len, float w, float la, float lb, float lc, float ld, float le)\n"
++    "{\n"
++    "    float lenx = 1.0 / max(max(abs(ld - lc), abs(lc - lb)), 1e-8);\n"
++    "    float dirx = ld - lb;\n"
++    "    dir.x += dirx * w;\n"
++    "    lenx = clamp(abs(dirx) * lenx, 0.0, 1.0);\n"
++    "    len += lenx * lenx * w;\n"
++    "    float leny = 1.0 / max(max(abs(le - lc), abs(lc - la)), 1e-8);\n"
++    "    float diry = le - la;\n"
++    "    dir.y += diry * w;\n"
++    "    leny = clamp(abs(diry) * leny, 0.0, 1.0);\n"
++    "    len += leny * leny * w;\n"
++    "}\n"
++    "void easu_tap(inout vec3 ac, inout float aw, vec2 off, vec2 dir, vec2 len2, float lob, float clp, vec3 c)\n"
++    "{\n"
++    "    vec2 v = vec2(off.x * dir.x + off.y * dir.y, off.x * -dir.y + off.y * dir.x) * len2;\n"
++    "    float d2 = min(dot(v, v), clp);\n"
++    "    float wb = 0.4 * d2 - 1.0;\n"
++    "    float wa = lob * d2 - 1.0;\n"
++    "    wb *= wb;\n"
++    "    wa *= wa;\n"
++    "    wb = 1.5625 * wb - 0.5625;\n"
++    "    float w = wb * wa;\n"
++    "    ac += c * w;\n"
++    "    aw += w;\n"
++    "}\n"
++    "void main(void)\n"
++    "{\n"
++    "    src_max = textureSize(src, 0) - 1;\n"
++    "    vec2 pp = (floor(gl_FragCoord.xy) + 0.5) * scale - 0.5;\n"
++    "    vec2 fp = floor(pp);\n"
++    "    pp -= fp;\n"
++    "    ivec2 p = ivec2(fp);\n"
++    "    vec3 b = tap(p, 0, -1), c = tap(p, 1, -1);\n"
++    "    vec3 e = tap(p, -1, 0), f = tap(p, 0, 0), g = tap(p, 1, 0), h = tap(p, 2, 0);\n"
++    "    vec3 i = tap(p, -1, 1), j = tap(p, 0, 1), k = tap(p, 1, 1), l = tap(p, 2, 1);\n"
++    "    vec3 n = tap(p, 0, 2), o = tap(p, 1, 2);\n"
++    "    float bL = luma(b), cL = luma(c), eL = luma(e), fL = luma(f), gL = luma(g), hL = luma(h);\n"
++    "    float iL = luma(i), jL = luma(j), kL = luma(k), lL = luma(l), nL = luma(n), oL = luma(o);\n"
++    "    vec2 dir = vec2(0.0);\n"
++    "    float len = 0.0;\n"
++    "    easu_set(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);\n"
++    "    easu_set(dir, len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);\n"
++    "    easu_set(dir, len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL);\n"
++    "    easu_set(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);\n"
++    "    float dirr = dot(dir, dir);\n"
++    "    bool zro = dirr < 1.0 / 32768.0;\n"
++    "    dirr = zro ? 1.0 : inversesqrt(dirr);\n"
++    "    dir.x = zro ? 1.0 : dir.x;\n"
++    "    dir *= dirr;\n"
++    "    len = len * 0.5;\n"
++    "    len *= len;\n"
++    "    float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));\n"
++    "    vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);\n"
++    "    float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;\n"
++    "    float clp = 1.0 / lob;\n"
++    "    vec3 ac = vec3(0.0);\n"
++    "    float aw = 0.0;\n"
++    "    easu_tap(ac, aw, vec2( 0.0, -1.0) - pp, dir, len2, lob, clp, b);\n"
++    "    easu_tap(ac, aw, vec2( 1.0, -1.0) - pp, dir, len2, lob, clp, c);\n"
++    "    easu_tap(ac, aw, vec2(-1.0,  1.0) - pp, dir, len2, lob, clp, i);\n"
++    "    easu_tap(ac, aw, vec2( 0.0,  1.0) - pp, dir, len2, lob, clp, j);\n"
++    "    easu_tap(ac, aw, vec2( 0.0,  0.0) - pp, dir, len2, lob, clp, f);\n"
++    "    easu_tap(ac, aw, vec2(-1.0,  0.0) - pp, dir, len2, lob, clp, e);\n"
++    "    easu_tap(ac, aw, vec2( 1.0,  1.0) - pp, dir, len2, lob, clp, k);\n"
++    "    easu_tap(ac, aw, vec2( 2.0,  1.0) - pp, dir, len2, lob, clp, l);\n"
++    "    easu_tap(ac, aw, vec2( 2.0,  0.0) - pp, dir, len2, lob, clp, h);\n"
++    "    easu_tap(ac, aw, vec2( 1.0,  0.0) - pp, dir, len2, lob, clp, g);\n"
++    "    easu_tap(ac, aw, vec2( 1.0,  2.0) - pp, dir, len2, lob, clp, o);\n"
++    "    easu_tap(ac, aw, vec2( 0.0,  2.0) - pp, dir, len2, lob, clp, n);\n"
++    "    vec3 mn = min(min(f, g), min(j, k));\n"
++    "    vec3 mx = max(max(f, g), max(j, k));\n"
++    "    frag = vec4(min(mx, max(mn, ac / aw)), 1.0);\n"
++    "}\n";
++
++static const char *fsr_rcas_shader =
++    "#version 330\n"
++    "uniform sampler2D src;\n"
++    "uniform float sharp;\n"
++    "layout(location = 0) out vec4 frag;\n"
++    "void main(void)\n"
++    "{\n"
++    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
++    "    ivec2 m = textureSize(src, 0) - 1;\n"
++    "    vec3 b = texelFetch(src, clamp(p + ivec2(0, -1), ivec2(0), m), 0).rgb;\n"
++    "    vec3 d = texelFetch(src, clamp(p + ivec2(-1, 0), ivec2(0), m), 0).rgb;\n"
++    "    vec3 e = texelFetch(src, p, 0).rgb;\n"
++    "    vec3 f = texelFetch(src, clamp(p + ivec2(1, 0), ivec2(0), m), 0).rgb;\n"
++    "    vec3 h = texelFetch(src, clamp(p + ivec2(0, 1), ivec2(0), m), 0).rgb;\n"
++    "    vec3 mn4 = min(min(b, d), min(f, h));\n"
++    "    vec3 mx4 = max(max(b, d), max(f, h));\n"
++    "    vec3 hitmin = min(mn4, e) / max(4.0 * mx4, vec3(1e-5));\n"
++    "    vec3 hitmax = (1.0 - max(mx4, e)) / min(4.0 * mn4 - 4.0, vec3(-1e-5));\n"
++    "    vec3 lobergb = max(-hitmin, hitmax);\n"
++    "    float lobe = max(-(0.25 - 1.0 / 16.0), min(max(lobergb.r, max(lobergb.g, lobergb.b)), 0.0)) * sharp;\n"
++    "    frag = vec4((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0);\n"
++    "}\n";
++
++static GLuint fsr_program_create( const char *fragment_source )
++{
++    const struct opengl_funcs *funcs = &display_funcs;
++    GLuint vs = 0, fs = 0, program = 0;
++    char log[1024];
++    GLint success;
++
++    if (!(vs = funcs->p_glCreateShader( GL_VERTEX_SHADER ))) goto failed;
++    funcs->p_glShaderSource( vs, 1, &fsr_vertex_shader, NULL );
++    funcs->p_glCompileShader( vs );
++    funcs->p_glGetShaderiv( vs, GL_COMPILE_STATUS, &success );
++    if (!success)
++    {
++        funcs->p_glGetShaderInfoLog( vs, sizeof(log), NULL, log );
++        ERR( "FSR vertex shader: %s\n", debugstr_a(log) );
++        goto failed;
++    }
++
++    if (!(fs = funcs->p_glCreateShader( GL_FRAGMENT_SHADER ))) goto failed;
++    funcs->p_glShaderSource( fs, 1, &fragment_source, NULL );
++    funcs->p_glCompileShader( fs );
++    funcs->p_glGetShaderiv( fs, GL_COMPILE_STATUS, &success );
++    if (!success)
++    {
++        funcs->p_glGetShaderInfoLog( fs, sizeof(log), NULL, log );
++        ERR( "FSR fragment shader: %s\n", debugstr_a(log) );
++        goto failed;
++    }
++
++    if (!(program = funcs->p_glCreateProgram())) goto failed;
++    funcs->p_glAttachShader( program, vs );
++    funcs->p_glAttachShader( program, fs );
++    funcs->p_glBindAttribLocation( program, 0, "pos" );
++    funcs->p_glBindAttribLocation( program, 1, "tex" );
++    funcs->p_glLinkProgram( program );
++    funcs->p_glGetProgramiv( program, GL_LINK_STATUS, &success );
++    if (!success)
++    {
++        funcs->p_glGetProgramInfoLog( program, sizeof(log), NULL, log );
++        ERR( "FSR program: %s\n", debugstr_a(log) );
++        goto failed;
++    }
++
++    funcs->p_glDeleteShader( fs );
++    funcs->p_glDeleteShader( vs );
++    funcs->p_glUseProgram( program );
++    funcs->p_glUniform1i( funcs->p_glGetUniformLocation( program, "src" ), 0 );
++    return program;
++
++failed:
++    if (program) funcs->p_glDeleteProgram( program );
++    if (fs) funcs->p_glDeleteShader( fs );
++    if (vs) funcs->p_glDeleteShader( vs );
++    return 0;
++}
++
+ struct framebuffer_surface
+ {
+     struct opengl_drawable  base;
+@@ -669,6 +875,12 @@ struct framebuffer_surface
+     struct opengl_drawable *target;         /* driver drawable to present to */
+     LONG                    gamma_serial;   /* serial of the last gamma ramp update */
+     GLuint                  program;        /* shader program for gamma or multisampled blits */
++    GLuint                  fsr_easu;       /* FSR upscaling program */
++    GLuint                  fsr_rcas;       /* FSR sharpening program */
++    GLuint                  fsr_tex;        /* FSR intermediate texture, monitor size */
++    GLuint                  fsr_fbo;
++    SIZE                    fsr_size;
++    BOOL                    fsr_failed;     /* don't retry after a failure */
+     D3DKMT_HANDLE           swapchain;      /* target swapchain for cross-process rendering */
+ };
+ 
+@@ -927,6 +1139,117 @@ static void destroy_framebuffer( struct opengl_drawable *drawable, GLuint fbo )
+     TRACE( "drawable %p destroyed framebuffer %u\n", drawable, fbo );
+ }
+ 
++
++static void fsr_reset( struct framebuffer_surface *surface )
++{
++    const struct opengl_funcs *funcs = &display_funcs;
++
++    if (surface->fsr_easu) funcs->p_glDeleteProgram( surface->fsr_easu );
++    if (surface->fsr_rcas) funcs->p_glDeleteProgram( surface->fsr_rcas );
++    if (surface->fsr_fbo) funcs->p_glDeleteFramebuffers( 1, &surface->fsr_fbo );
++    if (surface->fsr_tex) funcs->p_glDeleteTextures( 1, &surface->fsr_tex );
++    surface->fsr_easu = surface->fsr_rcas = surface->fsr_fbo = surface->fsr_tex = 0;
++    surface->fsr_size.cx = surface->fsr_size.cy = 0;
++    surface->fsr_failed = FALSE;
++}
++
++/* Upscale the texture attached to the bound read framebuffer from src to dst
++ * with EASU into an intermediate texture, then sharpen it with RCAS into
++ * dst_fbo. Returns FALSE if FSR can't be used, the caller then blits. */
++static BOOL fsr_blit( struct framebuffer_surface *surface, SIZE src, SIZE dst, GLuint dst_fbo, GLenum draw_buffer, BOOL srgb )
++{
++    static const struct vertex vertex[] =
++    {
++        {{-1, -1}, {0, 0}},
++        {{+1, -1}, {1, 0}},
++        {{-1, +1}, {0, 1}},
++        {{+1, +1}, {1, 1}},
++    };
++    const struct opengl_funcs *funcs = &display_funcs;
++    GLint front = 0, type = 0;
++    GLuint vao, vbo;
++
++    if (surface->fsr_failed) return FALSE;
++
++    funcs->p_glGetFramebufferAttachmentParameteriv( GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type );
++    if (type != GL_TEXTURE) return FALSE;
++    funcs->p_glGetFramebufferAttachmentParameteriv( GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &front );
++
++    if (!surface->fsr_easu && !(surface->fsr_easu = fsr_program_create( fsr_easu_shader ))) goto failed;
++    if (!surface->fsr_rcas && !(surface->fsr_rcas = fsr_program_create( fsr_rcas_shader ))) goto failed;
++
++    if (!surface->fsr_tex || surface->fsr_size.cx != dst.cx || surface->fsr_size.cy != dst.cy)
++    {
++        GLenum status;
++
++        if (!surface->fsr_tex) funcs->p_glGenTextures( 1, &surface->fsr_tex );
++        funcs->p_glBindTexture( GL_TEXTURE_2D, surface->fsr_tex );
++        funcs->p_glTexImage2D( GL_TEXTURE_2D, 0, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, dst.cx, dst.cy, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL );
++        funcs->p_glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
++        funcs->p_glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
++        funcs->p_glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0 );
++
++        if (!surface->fsr_fbo) funcs->p_glGenFramebuffers( 1, &surface->fsr_fbo );
++        funcs->p_glBindFramebuffer( GL_DRAW_FRAMEBUFFER, surface->fsr_fbo );
++        funcs->p_glFramebufferTexture( GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, surface->fsr_tex, 0 );
++        status = funcs->p_glCheckFramebufferStatus( GL_DRAW_FRAMEBUFFER );
++        if (status != GL_FRAMEBUFFER_COMPLETE)
++        {
++            ERR( "FSR framebuffer incomplete, status %#x\n", status );
++            goto failed;
++        }
++        surface->fsr_size = dst;
++    }
++
++    funcs->p_glGenBuffers( 1, &vbo );
++    funcs->p_glBindBuffer( GL_ARRAY_BUFFER, vbo );
++    funcs->p_glBufferData( GL_ARRAY_BUFFER, sizeof(vertex), vertex, GL_STATIC_DRAW );
++    funcs->p_glGenVertexArrays( 1, &vao );
++    funcs->p_glBindVertexArray( vao );
++    funcs->p_glVertexAttribPointer( 0, 2, GL_FLOAT, GL_FALSE, sizeof(struct vertex), (void *)offsetof(struct vertex, pos) );
++    funcs->p_glEnableVertexAttribArray( 0 );
++    funcs->p_glVertexAttribPointer( 1, 2, GL_FLOAT, GL_FALSE, sizeof(struct vertex), (void *)offsetof(struct vertex, tex) );
++    funcs->p_glEnableVertexAttribArray( 1 );
++
++    funcs->p_glDisable( GL_BLEND );
++    funcs->p_glDisable( GL_DEPTH_TEST );
++    funcs->p_glDisable( GL_SCISSOR_TEST );
++    funcs->p_glDisable( GL_CULL_FACE );
++    funcs->p_glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
++    funcs->p_glViewport( 0, 0, dst.cx, dst.cy );
++    funcs->p_glActiveTexture( GL_TEXTURE0 );
++
++    /* EASU: source -> intermediate texture */
++    funcs->p_glBindFramebuffer( GL_DRAW_FRAMEBUFFER, surface->fsr_fbo );
++    funcs->p_glDrawBuffer( GL_COLOR_ATTACHMENT0 );
++    funcs->p_glUseProgram( surface->fsr_easu );
++    funcs->p_glUniform2f( funcs->p_glGetUniformLocation( surface->fsr_easu, "scale" ),
++                          (float)src.cx / dst.cx, (float)src.cy / dst.cy );
++    funcs->p_glBindTexture( GL_TEXTURE_2D, front );
++    funcs->p_glDrawArrays( GL_TRIANGLE_STRIP, 0, 4 );
++
++    /* RCAS: intermediate texture -> destination */
++    funcs->p_glBindFramebuffer( GL_DRAW_FRAMEBUFFER, dst_fbo );
++    funcs->p_glDrawBuffer( draw_buffer );
++    funcs->p_glUseProgram( surface->fsr_rcas );
++    funcs->p_glUniform1f( funcs->p_glGetUniformLocation( surface->fsr_rcas, "sharp" ), fsr_sharpness );
++    funcs->p_glBindTexture( GL_TEXTURE_2D, surface->fsr_tex );
++    funcs->p_glDrawArrays( GL_TRIANGLE_STRIP, 0, 4 );
++
++    funcs->p_glBindTexture( GL_TEXTURE_2D, 0 );
++    funcs->p_glUseProgram( 0 );
++    funcs->p_glDeleteVertexArrays( 1, &vao );
++    funcs->p_glDeleteBuffers( 1, &vbo );
++    return TRUE;
++
++failed:
++    ERR( "FSR unavailable, using bilinear scaling\n" );
++    surface->fsr_failed = TRUE;
++    funcs->p_glBindFramebuffer( GL_DRAW_FRAMEBUFFER, dst_fbo );
++    funcs->p_glDrawBuffer( draw_buffer );
++    return FALSE;
++}
++
+ static void framebuffer_surface_reset( struct opengl_drawable *drawable )
+ {
+     struct framebuffer_surface *surface = framebuffer_from_opengl_drawable( drawable );
+@@ -946,6 +1269,8 @@ static void framebuffer_surface_reset( struct opengl_drawable *drawable )
+         funcs->p_glDeleteProgram( surface->program );
+         surface->program = 0;
+     }
++
++    fsr_reset( surface );
+ }
+ 
+ static void framebuffer_surface_destroy( struct opengl_drawable *drawable )
+@@ -1051,7 +1376,13 @@ static void blit_framebuffer_surface( struct opengl_drawable *drawable )
+     funcs->p_glDrawBuffer( draw_buffer );
+     if (drawable->srgb) funcs->p_glEnable( GL_FRAMEBUFFER_SRGB );
+ 
+-    if (drawable->read_fbo == drawable->draw_fbo && use_default_gamma_ramp())
++    if (use_default_gamma_ramp() && !compat && fsr_enabled()
++            && (src.cx != dst.cx || src.cy != dst.cy)
++            && fsr_blit( surface, src, dst, fbo, draw_buffer, drawable->srgb ))
++    {
++        TRACE( "Upscaled with FSR from %s to %s\n", debugstr_size( &src ), debugstr_size( &dst ) );
++    }
++    else if (drawable->read_fbo == drawable->draw_fbo && use_default_gamma_ramp())
+     {
+         funcs->p_glReadBuffer( GL_COLOR_ATTACHMENT0 );
+         funcs->p_glBlitFramebuffer( 0, 0, src.cx, src.cy, 0, 0, dst.cx, dst.cy, GL_COLOR_BUFFER_BIT, GL_LINEAR );
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index a79d7ad..245cae2 100644
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -6115,6 +6115,13 @@ void sysparams_init(void)
+         use_egl = IS_OPTION_TRUE( buffer[0] );
+     if (!get_config_key( hkey, appkey, "EmulateModeset", buffer, sizeof(buffer) ))
+         emulate_modeset = IS_OPTION_TRUE( buffer[0] );
++    /* FSR upscaling (WINE_FULLSCREEN_FSR=1, see opengl.c) needs the emulated
++     * display modes: games render at the chosen resolution and the result is
++     * upscaled to the monitor size. */
++    {
++        const char *fsr = getenv( "WINE_FULLSCREEN_FSR" );
++        if (fsr && atoi( fsr ) > 0) emulate_modeset = TRUE;
++    }
+ 
+ #undef IS_OPTION_TRUE
+ 

@@ -2,9 +2,10 @@
 # Downloads Wine (Sikarugir sources), applies the WindSurf patches,
 # builds it and creates WindSurf.app + the installer .pkg in dist/.
 #
-# Usage: scripts/build.sh [64|32+64]
-#   64     64-bit Windows programs only (default)
-#   32+64  32 and 64-bit programs (WoW64); needs i686-w64-mingw32-gcc too
+# Usage: scripts/build.sh [64|32+64|32+64-fsr]
+#   64         64-bit Windows programs only (default)
+#   32+64      32 and 64-bit programs (WoW64); needs i686-w64-mingw32-gcc too
+#   32+64-fsr  same build as 32+64, packaged as "WindSurf FSR.app" with FSR upscaling on
 #
 # Requirements (MacPorts):
 #   sudo port install x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc pkgconfig bison freetype gnutls libsdl2
@@ -18,7 +19,8 @@ JOBS="$(sysctl -n hw.ncpu)"
 case "${1:-64}" in
     64)    ARCHS=x86_64;        VARIANT=64bit;    SUFFIX="" ;;
     32+64) ARCHS=i386,x86_64;   VARIANT=32+64bit; SUFFIX="-wow64" ;;
-    *) echo "usage: $0 [64|32+64]"; exit 1 ;;
+    32+64-fsr) ARCHS=i386,x86_64; VARIANT=32+64bit-FSR; SUFFIX="-wow64" ;;
+    *) echo "usage: $0 [64|32+64|32+64-fsr]"; exit 1 ;;
 esac
 export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
 

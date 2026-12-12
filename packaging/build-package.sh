@@ -38,12 +38,18 @@ PL="$APP/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string "local.$ID.app" "$PL"
 plutil -replace CFBundleName -string "$NAME" "$PL"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$PL"
-plutil -replace CFBundleDocumentTypes -json '[{"CFBundleTypeName":"Windows program","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","LSItemContentTypes":["com.microsoft.windows-executable","com.microsoft.windows-dynamic-link-library","com.microsoft.msi-installer"],"CFBundleTypeExtensions":["exe","msi","bat"]}]' "$PL"
+plutil -replace CFBundleDocumentTypes -json '[{"CFBundleTypeName":"Windows program","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","CFBundleTypeIconFile":"WindSurf","LSItemContentTypes":["com.microsoft.windows-executable","com.microsoft.windows-dynamic-link-library","com.microsoft.msi-installer"],"CFBundleTypeExtensions":["exe","msi","bat"]}]' "$PL"
 # red icon: 64-bit only build; blue icon: 32+64-bit build; green icon: 32+64-bit build with FSR
 ICON="$PKG_DIR/icon/WindSurf.icns"
 [ "$VARIANT" = "32+64bit" ] && ICON="$PKG_DIR/icon/WindSurf-blue.icns"
 [ "$FSR" = 1 ] && ICON="$PKG_DIR/icon/WindSurf-green.icns"
-cp "$ICON" "$RES/applet.icns"
+# The launcher is a droplet (it accepts dropped files): osacompile names its icon
+# "droplet" and also puts the default droplet icon in Assets.car, which macOS
+# prefers to any .icns. Use our own icon file only.
+rm -f "$RES/applet.icns" "$RES/droplet.icns" "$RES/Assets.car"
+cp "$ICON" "$RES/WindSurf.icns"
+plutil -replace CFBundleIconFile -string WindSurf "$PL"
+plutil -remove CFBundleIconName "$PL" 2>/dev/null || true
 
 echo "==> Copying Wine (without headers, import libraries and man pages: only needed to build Winelib programs)"
 mkdir -p "$RES/wine"

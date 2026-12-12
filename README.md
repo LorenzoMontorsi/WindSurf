@@ -71,6 +71,12 @@ The packaging also bundles the `videofilter` plugin (gst-plugins-good), which co
 
 In Direct3D 10/11 a draw may have no pixel shader, for example for shadow maps or a depth pre-pass. wined3d then links a GL program that has only a vertex shader. The GL spec allows this, but the macOS driver rejects every such draw with `GL_INVALID_OPERATION` ("Program does not contain fragment shader"). In RIDE that was tens of thousands of draws a minute and a black screen. The patch attaches an empty fragment shader to these programs; it writes nothing, just like the missing pixel shader.
 
+## Sprites drawn with D3DXSPRITE_BILLBOARD
+
+`patches/0006-d3dx9-implement-billboard-and-object-space-sprites.patch`
+
+SBK Generations shows its intro videos and menus through D3DX9 sprites with the `D3DXSPRITE_BILLBOARD` flag. It also sets a sprite transform that maps pixels to clip space, and its own render states, including clockwise culling. Wine's D3DX9 had `SetWorldViewLH/RH` as stubs and ignored the flag, so it still applied its screen-space projection and every frame collapsed into a single pixel. Its sprites were also made of clockwise triangles, which the game culls. The result was a black screen with the music playing. The patch implements `SetWorldViewLH/RH`, `D3DXSPRITE_BILLBOARD` and `D3DXSPRITE_OBJECTSPACE`, and draws the sprites counter-clockwise as the game expects.
+
 ## FSR upscaling (green variant)
 
 `patches/0005-win32u-add-FSR-1.0-upscaling-for-emulated-fullscreen-modes.patch`

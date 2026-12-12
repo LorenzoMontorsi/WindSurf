@@ -1,0 +1,246 @@
+d3dx9: implement SetWorldViewLH/RH, D3DXSPRITE_BILLBOARD and D3DXSPRITE_OBJECTSPACE;
+draw sprites counter-clockwise like native.
+
+SBK Generations draws its videos and menus with D3DXSPRITE_BILLBOARD, a sprite
+transform to clip space and its own render states (cull clockwise). Wine
+ignored the flag and always applied the screen-space projection, so every
+frame collapsed into one pixel, and its clockwise triangles were culled:
+the game showed a black screen.
+
+Also winegstreamer: read the event type before gst_pad_push_event() consumes
+the event (the error log printed "unknown event").
+
+diff --git a/dlls/d3dx9_36/sprite.c b/dlls/d3dx9_36/sprite.c
+index 7730bc1..4bb6472 100644
+--- a/dlls/d3dx9_36/sprite.c
++++ b/dlls/d3dx9_36/sprite.c
+@@ -52,6 +52,7 @@ struct d3dx9_sprite
+     IDirect3DVertexDeclaration9 *vdecl;
+     IDirect3DStateBlock9 *stateblock;
+     D3DXMATRIX transform;
++    D3DXMATRIX world; /* from SetWorldViewLH/RH, used for billboards */
+     D3DXMATRIX view;
+     DWORD flags;
+     BOOL ready;
+@@ -179,21 +180,37 @@ static HRESULT WINAPI d3dx9_sprite_SetTransform(ID3DXSprite *iface, const D3DXMA
+ static HRESULT WINAPI d3dx9_sprite_SetWorldViewRH(ID3DXSprite *iface,
+         const D3DXMATRIX *world, const D3DXMATRIX *view)
+ {
+-    FIXME("iface %p, world %p, view %p stub!\n", iface, world, view);
++    struct d3dx9_sprite *sprite = impl_from_ID3DXSprite(iface);
++
++    TRACE("iface %p, world %p, view %p.\n", iface, world, view);
+ 
+-    return E_NOTIMPL;
++    /* The matrices are only used to orient billboards (D3DXSPRITE_BILLBOARD):
++     * the sprite faces the viewer either way, so handedness doesn't matter. */
++    if (world)
++        sprite->world = *world;
++    if (view)
++        sprite->view = *view;
++
++    return D3D_OK;
+ }
+ 
+ static HRESULT WINAPI d3dx9_sprite_SetWorldViewLH(ID3DXSprite *iface,
+         const D3DXMATRIX *world, const D3DXMATRIX *view)
+ {
+-    FIXME("iface %p, world %p, view %p stub!\n", iface, world, view);
++    struct d3dx9_sprite *sprite = impl_from_ID3DXSprite(iface);
++
++    TRACE("iface %p, world %p, view %p.\n", iface, world, view);
++
++    if (world)
++        sprite->world = *world;
++    if (view)
++        sprite->view = *view;
+ 
+-    return E_NOTIMPL;
++    return D3D_OK;
+ }
+ 
+ /* Helper function */
+-static void set_states(struct d3dx9_sprite *object)
++static void set_states(struct d3dx9_sprite *object, DWORD flags)
+ {
+     D3DXMATRIX mat;
+     D3DVIEWPORT9 vp;
+@@ -265,10 +282,17 @@ static void set_states(struct d3dx9_sprite *object)
+     IDirect3DDevice9_SetSamplerState(object->device, 0, D3DSAMP_MIPMAPLODBIAS, 0);
+     IDirect3DDevice9_SetSamplerState(object->device, 0, D3DSAMP_SRGBTEXTURE, 0);
+ 
+-    /* Matrices */
++    /* Matrices. D3DXSPRITE_OBJECTSPACE: the device transforms are used as they
++     * are. D3DXSPRITE_BILLBOARD: the sprites are already transformed by the
++     * world and view matrices in Flush(), and the device projection is used.
++     * Otherwise the sprites are drawn in screen space. */
++    if (flags & D3DXSPRITE_OBJECTSPACE)
++        return;
+     D3DXMatrixIdentity(&mat);
+     IDirect3DDevice9_SetTransform(object->device, D3DTS_WORLD, &mat);
+-    IDirect3DDevice9_SetTransform(object->device, D3DTS_VIEW, &object->view);
++    IDirect3DDevice9_SetTransform(object->device, D3DTS_VIEW, &mat);
++    if (flags & D3DXSPRITE_BILLBOARD)
++        return;
+     IDirect3DDevice9_GetViewport(object->device, &vp);
+     D3DXMatrixOrthoOffCenterLH(&mat, vp.X+0.5f, (float)vp.Width+vp.X+0.5f, (float)vp.Height+vp.Y+0.5f, vp.Y+0.5f, vp.MinZ, vp.MaxZ);
+     IDirect3DDevice9_SetTransform(object->device, D3DTS_PROJECTION, &mat);
+@@ -292,9 +316,7 @@ D3DXSPRITE_SORT_DEPTH_FRONTTOBACK: sort by position
+ D3DXSPRITE_SORT_TEXTURE: sort by texture (so that it doesn't change too often)
+ */
+ /* Seems like alpha blending is always enabled, regardless of D3DXSPRITE_ALPHABLEND flag */
+-    if(flags & (D3DXSPRITE_BILLBOARD |
+-                D3DXSPRITE_DONOTMODIFY_RENDERSTATE | D3DXSPRITE_OBJECTSPACE |
+-                D3DXSPRITE_SORT_DEPTH_BACKTOFRONT))
++    if(flags & (D3DXSPRITE_DONOTMODIFY_RENDERSTATE | D3DXSPRITE_SORT_DEPTH_BACKTOFRONT))
+         FIXME("Flags unsupported: %#lx.\n", flags);
+     /* These flags should only matter to performance */
+     else if(flags & (D3DXSPRITE_SORT_DEPTH_FRONTTOBACK | D3DXSPRITE_SORT_TEXTURE))
+@@ -317,7 +339,9 @@ D3DXSPRITE_SORT_TEXTURE: sort by texture (so that it doesn't change too often)
+             hr=IDirect3DDevice9_BeginStateBlock(This->device);
+             if(hr!=D3D_OK) return hr;
+ 
+-            set_states(This);
++            /* Record every state set_states() may change, so that End()
++             * restores them whatever the flags. */
++            set_states(This, 0);
+ 
+             IDirect3DDevice9_SetVertexDeclaration(This->device, This->vdecl);
+             IDirect3DDevice9_SetStreamSource(This->device, 0, NULL, 0, sizeof(struct sprite_vertex));
+@@ -330,7 +354,7 @@ D3DXSPRITE_SORT_TEXTURE: sort by texture (so that it doesn't change too often)
+     }
+ 
+     /* Apply device state */
+-    set_states(This);
++    set_states(This, flags);
+ 
+     This->flags=flags;
+     This->ready=TRUE;
+@@ -402,6 +426,31 @@ static HRESULT WINAPI d3dx9_sprite_Draw(ID3DXSprite *iface, IDirect3DTexture9 *t
+     return D3D_OK;
+ }
+ 
++/* D3DXSPRITE_BILLBOARD: move the sprite to its position in view space
++ * (world * view), keeping it parallel to the screen: the quad is scaled by
++ * the world-view matrix but not rotated. */
++static void billboard_sprite(const struct d3dx9_sprite *object, const struct sprite *sprite,
++        struct sprite_vertex *vertices)
++{
++    D3DXVECTOR3 anchor, anchor_view, scale;
++    D3DXMATRIX world_view;
++    unsigned int i;
++
++    D3DXMatrixMultiply(&world_view, &object->world, &object->view);
++    scale.x = sqrtf(world_view._11 * world_view._11 + world_view._12 * world_view._12 + world_view._13 * world_view._13);
++    scale.y = sqrtf(world_view._21 * world_view._21 + world_view._22 * world_view._22 + world_view._23 * world_view._23);
++    scale.z = sqrtf(world_view._31 * world_view._31 + world_view._32 * world_view._32 + world_view._33 * world_view._33);
++
++    D3DXVec3TransformCoord(&anchor, &sprite->pos, &sprite->transform);
++    D3DXVec3TransformCoord(&anchor_view, &anchor, &world_view);
++    for (i = 0; i < 6; ++i)
++    {
++        vertices[i].pos.x = anchor_view.x + (vertices[i].pos.x - anchor.x) * scale.x;
++        vertices[i].pos.y = anchor_view.y + (vertices[i].pos.y - anchor.y) * scale.y;
++        vertices[i].pos.z = anchor_view.z + (vertices[i].pos.z - anchor.z) * scale.z;
++    }
++}
++
+ static HRESULT WINAPI d3dx9_sprite_Flush(ID3DXSprite *iface)
+ {
+     struct d3dx9_sprite *This = impl_from_ID3DXSprite(iface);
+@@ -449,11 +498,20 @@ static HRESULT WINAPI d3dx9_sprite_Flush(ID3DXSprite *iface)
+             vertices[6*i+3].tex.x = (float)This->sprites[i].rect.left / (float)This->sprites[i].texw;
+             vertices[6*i+3].tex.y = (float)This->sprites[i].rect.bottom / (float)This->sprites[i].texh;
+ 
+-            vertices[6*i+4]=vertices[6*i];
+-            vertices[6*i+5]=vertices[6*i+2];
++            /* Counter-clockwise triangles (top-left, bottom-left, bottom-right
++             * and top-left, bottom-right, top-right), like native d3dx9: games
++             * that draw sprites with their own render states may rely on the
++             * winding, e.g. SBK Generations culls clockwise faces. */
++            vertices[6*i+5]=vertices[6*i+1];
++            vertices[6*i+4]=vertices[6*i+2];
++            vertices[6*i+1]=vertices[6*i+3];
++            vertices[6*i+2]=vertices[6*i+4];
++            vertices[6*i+3]=vertices[6*i];
+ 
+             D3DXVec3TransformCoordArray(&vertices[6 * i].pos, sizeof(*vertices),
+                     &vertices[6 * i].pos, sizeof(*vertices), &This->sprites[i].transform, 6);
++            if (This->flags & D3DXSPRITE_BILLBOARD)
++                billboard_sprite(This, &This->sprites[i], &vertices[6 * i]);
+             count++;
+             i++;
+         }
+@@ -582,6 +640,7 @@ HRESULT WINAPI D3DXCreateSprite(struct IDirect3DDevice9 *device, struct ID3DXSpr
+     object->stateblock=NULL;
+ 
+     D3DXMatrixIdentity(&object->transform);
++    D3DXMatrixIdentity(&object->world);
+     D3DXMatrixIdentity(&object->view);
+ 
+     IDirect3DDevice9_GetDeviceCaps(device, &caps);
+diff --git a/dlls/d3dx9_36/tests/core.c b/dlls/d3dx9_36/tests/core.c
+index d25226c..2dc4991 100644
+--- a/dlls/d3dx9_36/tests/core.c
++++ b/dlls/d3dx9_36/tests/core.c
+@@ -197,25 +197,23 @@ static void test_ID3DXSprite(IDirect3DDevice9 *device)
+     }
+ 
+     /* Test ID3DXSprite_SetWorldViewLH/RH */
+-    todo_wine {
+-        hr = ID3DXSprite_SetWorldViewLH(sprite, &mat, &mat);
+-        ok (hr == D3D_OK, "SetWorldViewLH returned %#lx, expected %#lx\n", hr, D3D_OK);
+-        hr = ID3DXSprite_SetWorldViewLH(sprite, NULL, &mat);
+-        ok (hr == D3D_OK, "SetWorldViewLH returned %#lx, expected %#lx\n", hr, D3D_OK);
+-        hr = ID3DXSprite_SetWorldViewLH(sprite, &mat, NULL);
+-        ok (hr == D3D_OK, "SetWorldViewLH returned %#lx, expected %#lx\n", hr, D3D_OK);
+-        hr = ID3DXSprite_SetWorldViewLH(sprite, NULL, NULL);
+-        ok (hr == D3D_OK, "SetWorldViewLH returned %#lx, expected %#lx\n", hr, D3D_OK);
+-
+-        hr = ID3DXSprite_SetWorldViewRH(sprite, &mat, &mat);
+-        ok (hr == D3D_OK, "SetWorldViewRH returned %#lx, expected %#lx\n", hr, D3D_OK);
+-        hr = ID3DXSprite_SetWorldViewRH(sprite, NULL, &mat);
+-        ok (hr == D3D_OK, "SetWorldViewRH returned %#lx, expected %#lx\n", hr, D3D_OK);
+-        hr = ID3DXSprite_SetWorldViewRH(sprite, &mat, NULL);
+-        ok (hr == D3D_OK, "SetWorldViewRH returned %#lx, expected %#lx\n", hr, D3D_OK);
+-        hr = ID3DXSprite_SetWorldViewRH(sprite, NULL, NULL);
+-        ok (hr == D3D_OK, "SetWorldViewRH returned %#lx, expected %#lx\n", hr, D3D_OK);
+-    }
++    hr = ID3DXSprite_SetWorldViewLH(sprite, &mat, &mat);
++    ok (hr == D3D_OK, "SetWorldViewLH returned %#lx, expected %#lx\n", hr, D3D_OK);
++    hr = ID3DXSprite_SetWorldViewLH(sprite, NULL, &mat);
++    ok (hr == D3D_OK, "SetWorldViewLH returned %#lx, expected %#lx\n", hr, D3D_OK);
++    hr = ID3DXSprite_SetWorldViewLH(sprite, &mat, NULL);
++    ok (hr == D3D_OK, "SetWorldViewLH returned %#lx, expected %#lx\n", hr, D3D_OK);
++    hr = ID3DXSprite_SetWorldViewLH(sprite, NULL, NULL);
++    ok (hr == D3D_OK, "SetWorldViewLH returned %#lx, expected %#lx\n", hr, D3D_OK);
++
++    hr = ID3DXSprite_SetWorldViewRH(sprite, &mat, &mat);
++    ok (hr == D3D_OK, "SetWorldViewRH returned %#lx, expected %#lx\n", hr, D3D_OK);
++    hr = ID3DXSprite_SetWorldViewRH(sprite, NULL, &mat);
++    ok (hr == D3D_OK, "SetWorldViewRH returned %#lx, expected %#lx\n", hr, D3D_OK);
++    hr = ID3DXSprite_SetWorldViewRH(sprite, &mat, NULL);
++    ok (hr == D3D_OK, "SetWorldViewRH returned %#lx, expected %#lx\n", hr, D3D_OK);
++    hr = ID3DXSprite_SetWorldViewRH(sprite, NULL, NULL);
++    ok (hr == D3D_OK, "SetWorldViewRH returned %#lx, expected %#lx\n", hr, D3D_OK);
+     IDirect3DDevice9_BeginScene(device);
+ 
+     /* Test ID3DXSprite_Begin*/
+diff --git a/dlls/winegstreamer/unixlib.c b/dlls/winegstreamer/unixlib.c
+index ac671bb..2a21407 100644
+--- a/dlls/winegstreamer/unixlib.c
++++ b/dlls/winegstreamer/unixlib.c
+@@ -233,9 +233,12 @@ bool link_element_to_sink(GstElement *element, GstPad *sink_pad)
+ 
+ bool push_event(GstPad *pad, GstEvent *event)
+ {
++    /* gst_pad_push_event() takes ownership of the event: read its type first. */
++    GstEventType type = GST_EVENT_TYPE(event);
++
+     if (!gst_pad_push_event(pad, event))
+     {
+-        const gchar *type_name = gst_event_type_get_name(GST_EVENT_TYPE(event));
++        const gchar *type_name = gst_event_type_get_name(type);
+         gchar *pad_name = gst_pad_get_name(pad);
+ 
+         GST_ERROR("Failed to push %s event %p to pad %s.", type_name, event, pad_name);
